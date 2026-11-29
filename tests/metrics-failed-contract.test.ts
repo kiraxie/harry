@@ -43,15 +43,82 @@ test("each metrics failed line step 2 writes is one Resuming reads", () => {
   }
 });
 
-test("doc-types lists the metrics failed lines among those rules read back", () => {
-  const listed = section(
-    read(DOC_TYPES),
-    DOC_TYPES,
-    "`## Progress` is append-only",
-    "A **leave as is** record",
+const SENTENCE_END = /[.?!]\s/g;
+
+const sentences = (prose: string): [number, number][] => {
+  const ends = [...prose.matchAll(SENTENCE_END)].map((m) => m.index + 1);
+  return [0, ...ends].map((from, i) => [from, ends[i] ?? prose.length]);
+};
+
+const appendedForms = (rel: string, text: string): string[] => [
+  ...new Set(
+    readProse(rel, text)
+      .filter((block) => !block.fenced)
+      .flatMap((block) =>
+        sentences(block.prose).flatMap(([from, to]) => {
+          const verb = /\bappend(?:s|ed)?\b/i.exec(block.prose.slice(from, to));
+          if (!verb) return [];
+          const spans = block.code.filter((s) => s.from >= from + verb.index && s.to <= to);
+          return spans
+            .filter((s, i) => {
+              const next = spans[i + 1];
+              const toProgress =
+                next?.value === "## Progress" && block.prose.slice(s.to, next.from).trim() === "to";
+              return s.value !== "## Progress" && (s.value.includes(" at <sha7>") || toProgress);
+            })
+            .map((s) => s.value);
+        }),
+      ),
+  ),
+];
+
+const stepForms = (): string[] => {
+  const executing = read(EXECUTING);
+  return appendedForms(
+    EXECUTING,
+    section(executing, EXECUTING, "2. **Verify**", "4. **One fix wave.**"),
   );
-  assert.ok(
-    listed.includes("`metrics failed`"),
-    "doc-types no longer lists the metrics failed lines",
+};
+
+test("every line steps 2–3 append to Progress names the head it was written at", () => {
+  const forms = stepForms();
+  assert.ok(forms.length > 0, "steps 2–3 append no line to `## Progress`");
+  for (const form of forms)
+    assert.ok(
+      form.includes(" at <sha7>"),
+      `\`${form}\` has no \` at <sha7>\`, so HEAD's filter drops it`,
+    );
+});
+
+const headOf = (form: string): string => /^(.*?) at <sha7>/.exec(form)?.[1] ?? form;
+
+const names = (named: string[], head: string): boolean =>
+  named.some(
+    (span) =>
+      span === head ||
+      span === `${head} at` ||
+      span.startsWith(`${head} at `) ||
+      span.startsWith(`${head} …`),
   );
+
+const codeSpans = (rel: string, text: string): string[] =>
+  readProse(rel, text).flatMap((block) => block.code.map((span) => span.value));
+
+test("every line steps 2–3 append to Progress is named by Resuming and doc-types", () => {
+  const executing = read(EXECUTING);
+  const heads = [...new Set(stepForms().map(headOf))];
+  assert.ok(heads.length > 0, "steps 2–3 append no line to `## Progress`");
+  const readers: [string, string[]][] = [
+    ["Resuming", codeSpans(EXECUTING, section(executing, EXECUTING, "**Resuming**", "## Steps"))],
+    [
+      "doc-types' read-back sentence",
+      codeSpans(
+        DOC_TYPES,
+        section(read(DOC_TYPES), DOC_TYPES, "lines that rules read back:", "is a log line only"),
+      ),
+    ],
+  ];
+  for (const [reader, named] of readers)
+    for (const head of heads)
+      assert.ok(names(named, head), `${reader} does not name \`${head}\`, a line steps 2–3 append`);
 });

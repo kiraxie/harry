@@ -72,11 +72,16 @@ this: a Major unit that weighed no decision holds the AC list alone.
 `## Progress` is append-only and cites AC IDs and commit ranges. Approved AC
 text is never edited to record progress — progress goes here instead. The
 lines that rules read back: `complete (commits …)` (the AC is done; resuming
-builds from the first AC without one), the review and fix-wave lines (where
-the review stands, and the findings file each names, holding what is open), the probe
+builds from the first AC without one), the review and fix-wave lines (`review at` and
+after it: where the review stands, and the findings file each names, holding what is
+open), the probe
 lines `AC-<n>: probe at …` and `AC-<n>: no probe ran: …` (handed to the review beside
 their AC, whose spec verdict reads them), the `metrics failed` lines (a metrics run held
-for the user, and the ruling on it; resuming stops on one not yet ruled), adjudication
+for the user, and the ruling on it; resuming stops on one not yet ruled), the
+`metrics started` line (a run with no outcome line after it is classified by what it
+left before anything else runs), the lines that say where an unfinished review stands
+at HEAD — `suite at`, `metrics at`, `review report` and `review: one lane ran`
+(resuming reads them in a set order, so nothing recorded is run again), adjudication
 rulings, and the **leave as is**
 records (below), which `/debt` reads from the archive. `small fix: <what> (commit <sha7>)`
 is a log line only; no rule reads it back.
