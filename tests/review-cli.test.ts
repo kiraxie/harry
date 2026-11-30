@@ -579,9 +579,38 @@ test("AC-6: the re-review mode section says a record line is its author's report
     "not a settled fact",
     "check it by reading the files it cites",
     "in that finding's line under `### Open findings` name each file you read, by its path",
-    "`no record line`",
   ])
     assert.ok(mode.includes(needle), `the mode section must say "${needle}": ${mode}`);
+});
+
+test("AC-1: the re-review mode section names the no-record marker executing's fix wave writes", () => {
+  const executingRel = "skills/executing/SKILL.md";
+  const writer = section(
+    readFileSync(path.join(REPO_ROOT, executingRel), "utf8"),
+    executingRel,
+    "The Codex lane's re-review writes",
+    "**There is no second wave.**",
+  );
+  const markers = [
+    ...new Set(
+      readProse(executingRel, writer)
+        .flatMap((block) => block.code.map((span) => span.value))
+        .filter((value) => value.includes("no record line")),
+    ),
+  ];
+  assert.equal(markers.length, 1, `executing's fix wave holds ${markers.length} no-record markers`);
+  const run = runReview(makeBranchRepo(), ["--base", "main", "--rereview", OPEN_FINDINGS]);
+  assert.equal(run.status, 0, run.stderr);
+  const mode = section(
+    recordedPrompt(run),
+    "the re-review prompt",
+    "# Re-review mode\n",
+    "# Open findings handed to this re-review\n",
+  ).replace(/\s+/g, " ");
+  assert.ok(
+    mode.includes(`\`${markers[0]}\``),
+    `the mode section does not name \`${markers[0]}\`: ${mode}`,
+  );
 });
 
 test("AC-1: a re-review carries fix-check.md's Three levels section and no other part of that file", () => {
