@@ -11,6 +11,8 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { transformSync } from "esbuild";
+
 import { WORKING_FILES } from "./prose-dirs.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -66,6 +68,100 @@ test("cpSyncCalls reads cpSync and cp calls across lines and nested parens", () 
     { at: "t.ts:2", args: 'path.join(a, "b"), c, {\n  recursive: true,\n}' },
     { at: "t.ts:5", args: "a, b, { recursive: true }" },
   ]);
+});
+
+const helperModules = WORKING_FILES.filter(
+  (rel) => /^tests\/[^/]+\.(?:ts|mjs)$/.test(rel) && !rel.endsWith(".test.ts"),
+).sort();
+
+// A segment starts at a quote or backtick (a slash may follow), or at the end of a `${…}`,
+// so ".claude/scripts" beside an import.meta (prose-dirs.ts) is not read as a path into scripts/.
+const SRC_OR_SCRIPTS_SEGMENT = /(?:["'`]\/?|\}\/?)(?:\.{1,2}\/)*(?:src|scripts)(?=["'`/])/;
+
+// esbuild drops the comments: a regex pass cannot tell a `/*` or `//` inside a string or a
+// regex literal from a comment, and goes out of step at a regex literal holding a quote.
+const anchorsOnOwnMeta = (text: string): boolean => {
+  const { code } = transformSync(text, {
+    loader: "ts",
+    legalComments: "none",
+    // Without it esbuild prints back a comment written inside a call's arguments.
+    minifyWhitespace: true,
+  });
+  return /\bimport\.meta\b/.test(code) && SRC_OR_SCRIPTS_SEGMENT.test(code);
+};
+
+test("no helper in tests/ anchors a src/ or scripts/ path on its own import.meta, which is the checkout's in a worker", () => {
+  for (const name of ["metrics-harness.ts", "load-script.ts", "fake-codex-cli.mjs"]) {
+    assert.ok(
+      helperModules.includes(`tests/${name}`),
+      `the helper scan found no tests/${name}: ${helperModules.join(", ")}`,
+    );
+  }
+  const bad = helperModules.filter((rel) =>
+    anchorsOnOwnMeta(readFileSync(path.join(repoRoot, rel), "utf8")),
+  );
+  assert.deepEqual(
+    bad,
+    [],
+    "a helper builds a src/ or scripts/ path from its own import.meta; take it from process.argv[1] or have the test pass it in",
+  );
+});
+
+test("anchorsOnOwnMeta flags a src or scripts path built from import.meta, in any form", () => {
+  const flagged = {
+    "one line": 'export const CLI = path.resolve(import.meta.dirname, "../src/companion.ts");',
+    "root and path on two lines":
+      'const here = import.meta.dirname;\nconst cli = path.join(here, "..", "src", "companion.ts");',
+    "template literal": `const cli = \`\${import.meta.dirname}/../scripts/lib/tools.mjs\`;`,
+    "template literal after a separator template": `const c = \`\${import.meta.dirname}\${path.sep}..\${path.sep}src\`;`,
+    "single quotes": "new URL('../src/companion.ts', import.meta.url);",
+    "template literal from its start": `path.resolve(import.meta.dirname, \`../src/\${name}.ts\`);`,
+    "url form": 'new URL("../scripts/lib/tools.mjs", import.meta.url);',
+    "concatenation with a leading slash":
+      'const CLI = import.meta.dirname + "/../src/companion.ts";',
+    "a segment that is only a leading slash and src":
+      'path.join(import.meta.dirname, "..", "/src/companion.ts");',
+    "a glob string holding /* */": 'globSync("../src/**/*.ts", { cwd: import.meta.dirname });',
+    "a glob string before a later docblock":
+      'globSync("src/*.ts", { cwd: path.join(import.meta.dirname, "..") });\n/** doc */',
+    "a glob in a template": `export const files = globSync(\`\${import.meta.dirname}/../src/**/*.ts\`);`,
+    "a double quote inside a single-quoted path": `new URL('../src/a"b.ts', import.meta.url);`,
+    "a template after a regex holding backticks": `const fence = /^\`{3}/;\nexport const files = globSync(\`\${import.meta.dirname}/../src/**/*.ts\`);`,
+    "after a url string on the same line":
+      'const u = "http://x", cli = path.resolve(import.meta.dirname, "../src/companion.ts");',
+    "between two block comments":
+      '/* a */\nconst cli = path.resolve(import.meta.dirname, "../src/companion.ts");\n/* b */',
+  };
+  for (const [name, text] of Object.entries(flagged)) {
+    assert.ok(anchorsOnOwnMeta(text), name);
+  }
+});
+
+test("anchorsOnOwnMeta leaves alone code with no such anchor", () => {
+  const clean = {
+    "mention in comments": [
+      '// import.meta.dirname, "../src/x" is the checkout in a worker',
+      '/* import.meta.dirname, "../src/x"',
+      '   "scripts" */',
+      "const a = 1;",
+    ].join("\n"),
+    "mention in a trailing comment": 'const a = 1; // import.meta.dirname, "../src/x"',
+    "an anchor into references/": 'new URL("../references/a.json", import.meta.url);',
+    "scripts beside import.meta in a longer segment":
+      'const root = import.meta.dirname;\nexport const DIRS = [".claude/scripts"];',
+    "a name that only starts with src or scripts":
+      'const root = import.meta.dirname;\nconst a = ["srcs", "scripts-old"];',
+    "names that merely end in src or scripts":
+      'const root = import.meta.dirname;\nconst a = ["xsrc", "_scripts/"];',
+    "a comment inside a call's arguments":
+      'const u = new URL(/* see "../src" */ "./a.json", import.meta.url);',
+    "a legal comment": '/*! import.meta.dirname, "../src/x" */\nconst a = 1;',
+    "a path taken from the started test file":
+      'import path from "node:path";\nconst CLI = path.resolve(path.dirname(process.argv[1]), "../src/companion.ts");',
+  };
+  for (const [name, text] of Object.entries(clean)) {
+    assert.ok(!anchorsOnOwnMeta(text), name);
+  }
 });
 
 /**

@@ -2,6 +2,9 @@
  * `companion metrics` end to end: the real CLI in temp git repos, with HOME
  * pointed at a temp dir so ~/.claude/harry/tools/<tool>/<tool> holds stub
  * tools that record their argv and write fixture snapshots.
+ *
+ * The CLI path comes from process.argv[1], so it holds only when a test file is the
+ * process entry.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";

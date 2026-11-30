@@ -53,7 +53,11 @@ mutator would list every changed file not measured. `test:mutation` runs every t
 the few a worker cannot run, under `--preserve-symlinks-main` so they load the worker's
 copies; `tests/mutation-command.test.ts` holds that exclusion list, each entry with its
 reason, and the fixture copies that keep a worker run from writing into the checkout. A
-mutant only an excluded test kills reads as a survivor.
+mutant only an excluded test kills reads as a survivor. Only the entry test file keeps the
+worker path; every module it imports resolves from its real path, the checkout's, so a helper
+in `tests/` never builds a `src/` or `scripts/` path from its own `import.meta`: it takes the
+path from the started test file (`process.argv[1]`) or has the test pass it in.
+`tests/mutation-command.test.ts` scans the helpers for it.
 
 **Lint and typecheck scope**: `biome.json` `files.includes` and `tsconfig.json` `include` are the
 authority; `pnpm run lint` and `pnpm run typecheck` exit 0. Each module has one type source.
