@@ -10,6 +10,7 @@ import {
   fakeBin,
   installCrapper,
   installStub,
+  lastLine,
   MUTATOR_FROM_MARKERS,
   makeRepo,
   mutatorHome,
@@ -60,6 +61,7 @@ for (const kind of ["untracked", "tracked", "tracked, with an uncommitted edit,"
     const run = runMetrics(repo, home, { binDir: fakeBin() });
 
     assert.equal(run.status, 0, run.stderr);
+    assert.equal(lastLine(run.facts), "Exit: 0");
     assert.doesNotMatch(run.facts, /STALE/);
     assert.equal(status(repo), before);
     for (const [rel, text] of Object.entries(expected)) {
@@ -90,6 +92,8 @@ test("a run that leaves a path it cannot account for exits non-zero naming it", 
 
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /litter\.txt/);
+  assert.equal(lastLine(run.facts), "Exit: 1");
+  assert.match(run.facts, /## Checkout\n\n- .*litter\.txt.*\n\nExit: 1\n$/s);
   assert.ok(!existsSync(path.join(repo, "target")), "created target/ is still removed");
 });
 
@@ -147,6 +151,7 @@ test("audit runs dryer and complexity-only crapper on a tracked snapshot and wri
   assert.match(readFileSync(path.join(run.out, "dry.edn"), "utf8"), /src\/a\.ts.*src\/b\.ts/s);
   assert.match(readFileSync(path.join(run.out, "crap.edn"), "utf8"), /"big"/);
   assert.match(toolSection(facts, "crapper"), /`big`/);
+  assert.equal(lastLine(facts), "Exit: 0");
   assert.doesNotMatch(
     `${facts}${readFileSync(path.join(run.out, "crap.edn"), "utf8")}`,
     /ghost|\.worktrees/,
@@ -248,6 +253,7 @@ test("an interrupt that stops the child exits 128+signal with the checkout resto
   const run = runMetrics(repo, home, { binDir: bin, detached: true });
 
   assert.equal(run.status, 130, `signal ${run.signal}\n${run.stderr}`);
+  assert.ok(!existsSync(run.out), "an interrupted run writes no facts file");
   assert.match(run.stderr, /interrupted/i);
   assert.equal(readFileSync(path.join(repo, ".metrics/keep.edn"), "utf8"), "old\n");
   assert.ok(!existsSync(path.join(repo, "target")));
@@ -265,6 +271,7 @@ test("a stash left by an earlier run is never overwritten: the run refuses, nami
   const run = runMetrics(repo, home, { binDir: fakeBin() });
 
   assert.notEqual(run.status, 0);
+  assert.ok(!existsSync(run.out), "a run that stops on an error writes no facts file");
   assert.match(run.stderr, /harry-metrics-stash/);
   assert.match(run.stderr, new RegExp(`0 → ${path.join(repo, ".metrics").replace(/[.]/g, "\\.")}`));
   assert.equal(readFileSync(path.join(repo, `${STASH}/0/keep.edn`), "utf8"), "stranded\n");

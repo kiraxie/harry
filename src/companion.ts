@@ -68,6 +68,11 @@ function printUsage(): void {
       "                          finishing the last line; a file the check rejects takes",
       "                          none of n, and the files after the cap go unchecked, their",
       "                          sites listed as not selected",
+      "",
+      "metrics facts file:",
+      "  Its last line is `Exit: <code>`: 0 for a run that ended with the checkout as it",
+      "  was, non-zero for one that left paths, listed above it under `## Checkout`.",
+      "  A run that is interrupted or stops on an error writes no facts file.",
     ].join("\n"),
   );
 }

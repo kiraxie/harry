@@ -225,13 +225,18 @@ function checkoutPhase(
   };
 }
 
+/** The facts file's last line: the run's exit code, which executing's Resuming reads. */
+export const exitLine = (code: 0 | 1): string => `Exit: ${code}`;
+
 function writeFacts(file: string, header: string, sections: string[], problems: string[]): void {
   const facts = ["# Metrics facts", "", header, "", ...sections];
-  if (problems.length > 0) {
+  const code = problems.length > 0 ? 1 : 0;
+  if (code === 1) {
     facts.push("## Checkout", "", ...problems.map((p) => `- ${p}`), "");
     console.error(`metrics changed the checkout:\n${problems.join("\n")}`);
-    process.exitCode = 1;
+    process.exitCode = code;
   }
+  facts.push(exitLine(code), "");
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, facts.join("\n"));
 }

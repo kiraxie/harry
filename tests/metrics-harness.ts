@@ -76,6 +76,7 @@ export interface Run {
   stdout: string;
   stderr: string;
   facts: string;
+  out: string;
 }
 
 export interface RunOptions {
@@ -107,6 +108,7 @@ export function runMetrics(repo: string, home: string, opts: RunOptions = {}): R
     stdout: res.stdout,
     stderr: res.stderr,
     facts: existsSync(out) ? readFileSync(out, "utf8") : "",
+    out,
   };
 }
 
@@ -470,9 +472,9 @@ export function runPlan(
   });
 }
 
-/** The last line `--plan` prints. */
-export function lastLine(stdout: string): string {
-  return stdout.trimEnd().split("\n").at(-1) ?? "";
+/** The last line of `--plan`'s stdout, or of a facts file. */
+export function lastLine(text: string): string {
+  return text.trimEnd().split("\n").at(-1) ?? "";
 }
 
 /** Five new sites: two on line 1, two on line 2, one on line 3. */

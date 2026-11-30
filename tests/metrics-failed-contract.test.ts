@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { exitLine } from "../src/commands/metrics.ts";
 import { readProse } from "./citations.ts";
 import { section } from "./section.ts";
 
@@ -41,6 +43,41 @@ test("each metrics failed line step 2 writes is one Resuming reads", () => {
     const markers = read_.filter((marker) => form.includes(marker));
     assert.equal(markers.length, 1, `step 2 writes \`${form}\`, which Resuming does not read once`);
   }
+});
+
+const RESUMING = (): string => section(read(EXECUTING), EXECUTING, "**Resuming**", "## Steps");
+
+test("each Exit line Resuming reads is one the facts file ends with", () => {
+  const read_ = readProse(EXECUTING, RESUMING())
+    .flatMap((block) => block.code.map((span) => span.value))
+    .filter((value) => /^exit\b/i.test(value));
+  assert.deepEqual(
+    [...new Set(read_)].sort(),
+    [exitLine(0), exitLine(1)],
+    "Resuming must name each Exit line `src/commands/metrics.ts` writes, and none else",
+  );
+});
+
+test("each table row about a facts file names an Exit line the facts file ends with", () => {
+  const rows = RESUMING()
+    .split("\n")
+    .filter((line) => /^\s*\|\s*the facts file/.test(line));
+  assert.ok(rows.length > 0, "Resuming's table has no row about a facts file");
+  for (const row of rows)
+    assert.ok(
+      row.includes(`\`${exitLine(0)}\``) || row.includes(`\`${exitLine(1)}\``),
+      `the row names no Exit line: ${row.slice(0, 80)}`,
+    );
+});
+
+test("`companion metrics --help` names the Exit line the facts file ends with", () => {
+  const cli = path.join(repoRoot, "src", "companion.ts");
+  const help = execFileSync(process.execPath, [cli, "metrics", "--help"], { encoding: "utf8" });
+  const form = exitLine(0).replace(/0$/, "<code>");
+  assert.ok(
+    help.includes(`last line is \`${form}\``),
+    `--help does not say the facts file's last line is \`${form}\``,
+  );
 });
 
 const SENTENCE_END = /[.?!]\s/g;

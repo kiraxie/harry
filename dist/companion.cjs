@@ -1759,14 +1759,17 @@ function checkoutPhase(root, groups, tools, coverageCommand, crapperBody, mutato
     ]
   };
 }
+var exitLine = (code) => `Exit: ${code}`;
 function writeFacts(file, header, sections, problems) {
   const facts = ["# Metrics facts", "", header, "", ...sections];
-  if (problems.length > 0) {
+  const code = problems.length > 0 ? 1 : 0;
+  if (code === 1) {
     facts.push("## Checkout", "", ...problems.map((p) => `- ${p}`), "");
     console.error(`metrics changed the checkout:
 ${problems.join("\n")}`);
-    process.exitCode = 1;
+    process.exitCode = code;
   }
+  facts.push(exitLine(code), "");
   (0, import_node_fs16.mkdirSync)(import_node_path18.default.dirname(file), { recursive: true });
   (0, import_node_fs16.writeFileSync)(file, facts.join("\n"));
 }
@@ -2598,7 +2601,12 @@ function printUsage() {
       "  --max-mutants <n>       Run the first n changed-line sites by file, then line,",
       "                          finishing the last line; a file the check rejects takes",
       "                          none of n, and the files after the cap go unchecked, their",
-      "                          sites listed as not selected"
+      "                          sites listed as not selected",
+      "",
+      "metrics facts file:",
+      "  Its last line is `Exit: <code>`: 0 for a run that ended with the checkout as it",
+      "  was, non-zero for one that left paths, listed above it under `## Checkout`.",
+      "  A run that is interrupted or stops on an error writes no facts file."
     ].join("\n")
   );
 }
