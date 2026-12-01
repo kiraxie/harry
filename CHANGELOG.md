@@ -5,6 +5,62 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.0] - 2026-12-01
+
+### Added
+
+- **`companion metrics` mutates only the lines a unit changed.** With `--base`,
+  mutator runs the sites on added or modified lines. `--plan` is read-only and
+  prints, per file, the sites, workers and rounds, ending with an `Estimate:`
+  line. `--test-command`, `--coverage-command`, `--max-mutants` and
+  `--max-workers` let a session pass the project's own full-suite command and a
+  cap. Executing asks for the cap only when the estimate passes 10 minutes.
+- **Mutator's worker is checked before it is trusted.** An overlay check runs
+  each file's tests in mutator's worker first. A file the worker cannot measure
+  is listed in the facts file instead of being mutated, and the check runs in
+  cap order, so `--max-mutants` is not spent on rejected files.
+- **The facts file ends with `Exit: 0` or `Exit: 1`.** Executing's Resuming
+  reads that line. A file without it (partial, or written by an older binary)
+  is held for the user, not recorded as a clean run.
+- **A review interrupted mid-way resumes in a new session.** Executing writes a
+  `metrics started` line before each run, a `review report` line per saved
+  report, and a run-again or go-on ruling for a failed run. Resuming picks up
+  from those lines without repeating recorded work.
+- **Reviewers get the recorded evidence to spot-check.** Re-reviews and fix
+  checks are handed the item's `## Progress`, the files it cites and
+  `references/recorded-evidence.md`. Every record line (suite, probe, test
+  watched failing, mutant replay) names its commit and its saved files.
+
+### Changed
+
+- **Review runs beside metrics.** Verify dispatches the review lanes in the
+  turn that starts metrics, instead of waiting for it. The analyst reviews in
+  two phases: a first report from reading alone, then a final one once metrics
+  has ended. A test or coverage command a project rule pins is passed as
+  `--test-command` or `--coverage-command` exactly as written.
+- **An architecture-review fix now can take the small-fix lane.** A small fix
+  is built in place and recorded, with no fix check and no new AC.
+- **HARRY.md Code counts doc and test comments as comments.** A test's reason
+  goes in its name and assertion messages. Published-API docs, linter-required
+  doc comments and `DEBT:` notes are kept.
+- **The shipped install and init scripts refuse a Node below 26** with one
+  line. `init` also ignores what metrics writes.
+- **Evals:** plugin cases for the 0.28.0 prose commits, including
+  `review-beside-metrics`, which tells the review-beside-metrics rule apart
+  from the text before it (plugin 3/3 against an old-text control 0/3).
+
+### Fixed
+
+- `/harry:sync --tools` exits 1 when any tool failed, and a failed first run
+  no longer leaves a half-built venv that breaks every later sync.
+- Sync and metrics share one check for "tool installed"; a venv missing its
+  tool package reads as not installed and names the repair.
+- Python coverage:
+  - a `coverage.py` inside the project's group no longer stands in for
+    coverage or the tools;
+  - pytest-cov and xdist are turned off in the default coverage run.
+- The coverage command passes on harry itself and covers `.mts` and `.cts`.
+
 ## [0.27.1] - 2026-11-10
 
 ### Changed

@@ -2370,7 +2370,7 @@ Log: ${logPath}
 }
 
 // package.json
-var package_default = { version: "0.27.1" };
+var package_default = { version: "0.28.0" };
 
 // src/lib/version.ts
 var PLUGIN_VERSION = package_default.version;
