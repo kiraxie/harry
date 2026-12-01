@@ -155,7 +155,7 @@ candidate is the repo-local `/distill` (`.claude/commands/distill.md`).
 
 `.claude/` is the maintainer's repo-local surface, not plugin content: `.claude/commands/`
 (`/release`, `/upgrade-deps`, `/distill`), `.claude/references/` (`upstream-sync.md`,
-`skill-authoring.md`), `.claude/settings.json` (the session-start hook below) and
+`skill-authoring.md`, `mattpocock-decisions.md`), `.claude/settings.json` (the session-start hook below) and
 `.claude/scripts/`. The marketplace installs the whole tree, but
 no plugin build loads these, so shipped prose must never cite them. `tests/prose-dirs.ts`
 names both sides of that boundary, and every prose scan derives its corpus from it.
