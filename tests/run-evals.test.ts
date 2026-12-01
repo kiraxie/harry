@@ -3475,7 +3475,11 @@ test("text cases are tautology-free: no regex_must literal appears in its own pr
     const prompt = String(c.prompt).toLowerCase();
     for (const check of c.checks as Array<{ type: string; pattern: string }>) {
       if (check.type !== "regex_must") continue;
-      const words = check.pattern.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+      const words =
+        check.pattern
+          .replace(/\\[a-zA-Z]/g, " ")
+          .toLowerCase()
+          .match(/[a-z]{4,}/g) ?? [];
       for (const w of words) {
         assert.ok(
           !prompt.includes(w),
