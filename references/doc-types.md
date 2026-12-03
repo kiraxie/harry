@@ -341,7 +341,7 @@ Do not rely on `/debt` or finishing to catch it for you.
 ## Global index `.local/INDEX.md`
 
 A live, content-oriented map, one line per item:
-`<topic> · <path> · <one-line summary> · <status>`. An entry is removed when
+`<topic> · .local/items/<slug>.md · <one-line summary> · <status>`. An entry is removed when
 an item is deleted outright (backlog item settled without graduating) or
 once an item is archived — `HISTORY.md` already holds the permanent record
 of anything that leaves it. Update it when an item is created or promoted
@@ -359,6 +359,19 @@ duplicate an in-flight item. Mark a unit started when you begin it (wired
 into the executing skill), update at commit time; on completion move a
 one-line conclusion to `HISTORY.md` and remove the In-flight line (wired
 into finishing).
+
+**Telling the lines apart.** A reader tells an item line from an in-flight line by its
+fields, not its heading: an item line's second field is a `.local/` path ending in `.md`;
+an in-flight line's third field is a `YYYY-MM-DD` date. A line that is neither is not read
+as either.
+
+### `## Roadmap` — the user's order
+
+An optional section of `.local/INDEX.md` the user writes; harry never writes or edits it.
+It is a numbered list, each line opening with one or more item slugs (several joined by
+`+`), followed by any text the user wants. A reader takes its order for the slugs that are
+still candidates and skips a slug that is done or names no item line. Any other line in it is
+the user's note and sets no order.
 
 ## Chronological archive `.local/HISTORY.md`
 
