@@ -23,6 +23,8 @@ it reads; this file fixes what it holds.
 **Blast radius:** <one word>
 
 <optional: what could break, and for whom>
+
+<one line per consented behavior change, if any>
 ```
 
 No preamble before `## Summary`, no section beyond these three.
@@ -90,3 +92,6 @@ A green suite on its own is a claim, not a before and after.
 - **Blast radius** — one word for how far a failure would reach (`local`, `module`,
   `consumers`, `users`), then, optionally, what could break: layout shift, a consumer's
   build, a migration that cannot re-run.
+- **Consented behavior changes** — every behavior change the item's acceptance criteria
+  record as consented by the user, one line each, stating the change and never the user's
+  words: `log message order created → order.created, consented`. None recorded → no such line.
