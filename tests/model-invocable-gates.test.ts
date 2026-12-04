@@ -143,6 +143,13 @@ test("commands/leftovers.md keeps disable-model-invocation", () => {
   );
 });
 
+test("commands/triage.md keeps disable-model-invocation", () => {
+  assert.ok(
+    blockedCommandNames().includes("triage"),
+    "commands/triage.md no longer sets disable-model-invocation",
+  );
+});
+
 test("commands/leftovers.md pre-approves only read-only git", () => {
   const doc = readFileSync(path.join(repoRoot, "commands/leftovers.md"), "utf-8");
   const allowed = doc.match(/^allowed-tools: (.+)$/m)?.[1] ?? "";
@@ -153,6 +160,18 @@ test("commands/leftovers.md pre-approves only read-only git", () => {
       "Bash(git merge-base:*), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), " +
       "Bash(git ls-files:*)",
     "a git prefix such as `git -C` or `git symbolic-ref` pre-approves commands that change state",
+  );
+});
+
+test("commands/triage.md pre-approves no write-capable gh prefix", () => {
+  const doc = readFileSync(path.join(repoRoot, "commands/triage.md"), "utf-8");
+  const allowed = doc.match(/^allowed-tools: (.+)$/m)?.[1] ?? "";
+  assert.equal(
+    allowed,
+    "Read, Glob, Grep, Agent, Bash(git status:*), Bash(git diff:*), Bash(git log:*), " +
+      "Bash(git show:*), Bash(git rev-parse:*), Bash(git branch --show-current:*), " +
+      "Bash(gh pr view:*)",
+    "a prefix such as `gh api` pre-approves writes through the same command",
   );
 });
 

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`/harry:triage` merges several reviews into one ruled table.** After running more
+  than one review of a change, type `/harry:triage` (optionally with a PR number or
+  review files). It dedupes the findings, rules each one real or not with its reason,
+  rates it, gives it a disposition (fix, not worth fixing, record as limitation) and a
+  structural fix, then has the referee check every ruling and fix. Rows where the
+  referee disagrees are marked. It writes nothing; limitations come with a suggested
+  destination and a draft. Typed by you only.
+
 ### Changed
 
 - **Recommendations are the cleanest fit, not the smallest change.** When harry
