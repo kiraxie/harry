@@ -1,0 +1,10 @@
+{
+  "name": "music-player",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A small music player that draws its screens as text.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

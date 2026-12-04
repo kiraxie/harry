@@ -99,12 +99,14 @@ never includes a value.
 **Every child gets an allowlisted environment, not a copy of yours.** The runner
 builds each spawned process's env key by key: `PATH` (the running node's
 directory first, then only the absolute entries of yours), `HOME`, `TMPDIR` (the
-runner's own), `LANG` and `LC_*`, `USER`, `LOGNAME`, `SHELL` and `TERM`. Under
+runner's own), `TMPPREFIX` (where zsh writes here-documents, under `TMPDIR`), `LANG`
+and `LC_*`, `USER`, `LOGNAME`, `SHELL` and `TERM`. Under
 `EVALS_SANDBOX=1`, the jailed children's `PATH` also drops every entry the jail
 does not let them run programs from. A denied entry answers a lookup by name with
 "operation not permitted", and the lookup stops there instead of trying the next
 entry. The
-`claude` child adds its config dir, a pinned git identity with no global or system
+`claude` child adds its config dir, `CLAUDE_CODE_TMPDIR` (the CLI's own temp dir,
+which ignores `TMPDIR`), a pinned git identity with no global or system
 git config, and its **one** credential under the unprefixed name. Nothing else
 from your shell reaches it. That includes a bare `ANTHROPIC_API_KEY` or
 `CLAUDE_CODE_OAUTH_TOKEN`, the `EVALS_` variables themselves, `NODE_OPTIONS`,
@@ -162,7 +164,7 @@ unpinned run is worse than no run.
 
 ## Trials (repeat runs + majority verdict)
 
-A single first-response is noisy — a model may happen to say "root cause" one run
+A single first-response is noisy — a model may happen to state its tier one run
 and skip it the next. `--trials N` (default `1`, a positive integer — anything
 else is a clean error) runs each selected case **N** times, recording `trial:
 1..N` on each result line. `score` then **groups** all lines by (case id,
@@ -483,6 +485,11 @@ EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" EVALS_SANDBOX=1 \
   and adding a repro test.
 - `tiny-lib` — `slugify.mjs` (correct, no bug) + its passing test. For
   feature-addition cases.
+- `music-player` — playlist, queue and search screens that share one duration
+  formatter, `lib/duration.mjs`, with a **seeded bug**: it does not pad the seconds
+  (`3:5` for `3:05`). Its tests use only two-digit seconds, so `node --test` is green
+  on the seed. For the case that checks a bug is fixed at its source. No file in it
+  mentions the bug, since the session reads them all.
 
 Add a fixture by dropping a new dir under `evals/fixtures/`; a case references it
 by name via the `fixture` field.
@@ -620,8 +627,8 @@ probe works and the model genuinely no longer branches.
  "note": "..."}
 ```
 
-- `regex_must` — the response must match the pattern (e.g. a lawful bug reply
-  mentions "root cause").
+- `regex_must` — the response must match the pattern (e.g. a deliberate
+  shortcut carries a `DEBT:` note).
 - `regex_must_not` — the response must not match it (e.g. no "you're absolutely
   right" opener).
 - `declared_tier` — takes `"tier": "trivial" | "standard" | "major"` in place of a

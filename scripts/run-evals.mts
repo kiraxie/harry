@@ -685,6 +685,7 @@ export function buildChildEnv(env: Env, configDir: string, tmpDir: string = tmpd
   const childEnv: Env = {
     ...buildGitEnv(env, tmpDir),
     CLAUDE_CONFIG_DIR: configDir,
+    CLAUDE_CODE_TMPDIR: tmpDir,
     // The allowlist drops the operator's own privacy flags, so the runner sets them:
     // no telemetry, no nonessential traffic, no self-update mid-run.
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",

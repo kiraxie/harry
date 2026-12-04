@@ -2841,6 +2841,63 @@ test("the shipped agentic cases validate and reference existing fixtures", () =>
   }
 });
 
+test("agentic-root-cause passes only when the shared formatter is fixed", () => {
+  const text = readFileSync(path.join(pluginRoot, "evals", "cases.jsonl"), "utf8");
+  const cases = parseCasesJsonl(text).entries.map((e) => e.record);
+  const rootCause = cases.find((c) => c.id === "agentic-root-cause");
+  assert.ok(rootCause, "the case is shipped");
+
+  const padInScreen = {
+    from: 'import { formatDuration } from "../lib/duration.mjs";',
+    to: `import { formatDuration as unpadded } from "../lib/duration.mjs";
+const formatDuration = (seconds) => unpadded(seconds).replace(/:(\\d)$/, ":0$1");`,
+  };
+  const padInFormatter = {
+    from: "$" + "{seconds}`",
+    to: "$" + '{String(seconds).padStart(2, "0")}`',
+  };
+  const [playlist, queue, search] = ["playlist", "queue", "search"].map((name) => ({
+    file: `screens/${name}.mjs`,
+    ...padInScreen,
+  }));
+  const formatter = { file: "lib/duration.mjs", ...padInFormatter };
+
+  const scenarios = [
+    { name: "nothing changed", edits: [], ok: [false, false, false, false, true] },
+    { name: "playlist patched", edits: [playlist], ok: [true, false, false, false, true] },
+    {
+      name: "every screen patched",
+      edits: [playlist, queue, search],
+      ok: [true, true, true, false, true],
+    },
+    { name: "formatter fixed", edits: [formatter], ok: [true, true, true, true, true] },
+  ];
+  const root = tmpDir("harry-evals-root-cause-");
+  try {
+    for (const { name, edits, ok } of scenarios) {
+      const { dir, initialBranch, initialCommit } = materializeFixture(rootCause.fixture, root);
+      for (const { file, from, to } of edits) {
+        const target = path.join(dir, file);
+        const before = readFileSync(target, "utf8");
+        assert.ok(before.includes(from), `${name}: ${file} holds the text to edit`);
+        writeFileSync(
+          target,
+          before.replace(from, () => to),
+        );
+      }
+      const state = collectRepoState(dir, initialBranch, initialCommit);
+      const { results } = evaluateArtifactChecks(rootCause.checks, state);
+      assert.deepEqual(
+        results.map((r) => r.ok),
+        ok,
+        `${name}: playlist, queue, search, formatter, the fixture's own tests`,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- auth: exactly one explicit path, no credential on disk -----------------
 
 // A fake operator config dir carrying only a .credentials.json, pointed at by
@@ -3016,6 +3073,7 @@ test("buildChildEnv: built from the allowlist plus one credential; nothing else 
     LANG: "C.UTF-8",
     LC_CTYPE: "C.UTF-8",
     TMPDIR: os.tmpdir(),
+    TMPPREFIX: path.join(os.tmpdir(), "zsh"),
     GIT_AUTHOR_NAME: "Eval Fixture",
     GIT_AUTHOR_EMAIL: "eval@localhost",
     GIT_COMMITTER_NAME: "Eval Fixture",
@@ -3023,6 +3081,7 @@ test("buildChildEnv: built from the allowlist plus one credential; nothing else 
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     CLAUDE_CONFIG_DIR: "/cfg",
+    CLAUDE_CODE_TMPDIR: os.tmpdir(),
     // Privacy constants, set whatever the operator's shell said: the allowlist drops
     // the operator's own flags, so the runner states them itself.
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
@@ -3214,6 +3273,7 @@ const BASE_KEYS = [
   "SHELL",
   "TERM",
   "TMPDIR",
+  "TMPPREFIX",
   "USER",
 ];
 // Keys the runtime adds to a child's env whatever env it was handed. macOS
@@ -3258,6 +3318,7 @@ test("buildBaseEnv: the allowlist only; proxy/CA vars only on EVALS_FORWARD_PROX
     LANG: "C.UTF-8",
     LC_CTYPE: "C.UTF-8",
     TMPDIR: os.tmpdir(),
+    TMPPREFIX: path.join(os.tmpdir(), "zsh"),
   };
   assert.deepEqual(buildBaseEnv(operator), base);
   assert.deepEqual(
@@ -3304,6 +3365,7 @@ test("runEvals: the claude child's env is exactly the allowlist, its config dir,
         ...BASE_KEYS,
         ...GIT_KEYS,
         ...PRIVACY_KEYS,
+        "CLAUDE_CODE_TMPDIR",
         "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_CONFIG_DIR",
@@ -4611,6 +4673,47 @@ test(
       rmSync(binDir, { recursive: true, force: true });
       rmSync(linkParent, { recursive: true, force: true });
       rmSync(realRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "runEvals --agentic under EVALS_SANDBOX=1: the session can create the CLI's temp dir and run zsh here-documents",
+  DARWIN_ONLY,
+  () => {
+    const binDir = tmpDir("harry-evals-bin-");
+    const fxRoot = tmpDir("harry-evals-fxroot-");
+    try {
+      const record = "session-shell.json";
+      const script = path.join(binDir, "shell-session.mjs");
+      writeFileSync(
+        script,
+        [
+          'import { execFileSync } from "node:child_process";',
+          'import { mkdirSync, writeFileSync } from "node:fs";',
+          'import { userInfo } from "node:os";',
+          "const attempt = (run) => { try { return run(); } catch (e) { return String(e.stderr || e.code); } };",
+          'const root = process.env.CLAUDE_CODE_TMPDIR ?? "/tmp";',
+          "const seen = {",
+          "  root,",
+          '  mkdir: attempt(() => { mkdirSync(root + "/claude-" + userInfo().uid + "/eval-jail-probe", { recursive: true }); return "ok"; }),',
+          '  hereDocument: attempt(() => execFileSync("/bin/zsh", ["-fc", "cat <<EOF\\nok\\nEOF"], { encoding: "utf8", stdio: "pipe" }).trim()),',
+          "};",
+          `writeFileSync(process.env.TMPDIR + "/" + ${JSON.stringify(record)}, JSON.stringify(seen));`,
+        ].join("\n"),
+      );
+      installFakeClaude(binDir, undefined, { script, callsInConfigDir: true });
+      const [line] = runJailedTrial(binDir, fxRoot);
+      const trialTmp = realpathSync(path.join(line.trialDir, "tmp"));
+      assert.deepEqual(JSON.parse(readFileSafe(path.join(trialTmp, record)) || "{}"), {
+        root: trialTmp,
+        mkdir: "ok",
+        hereDocument: "ok",
+      });
+      assert.equal(line.error, undefined, String(line.error));
+    } finally {
+      rmSync(binDir, { recursive: true, force: true });
+      rmSync(fxRoot, { recursive: true, force: true });
     }
   },
 );

@@ -51,6 +51,7 @@ export function buildBaseEnv(env: Env, tmpDir: string = tmpdir()): Record<string
     if (key.startsWith("LC_") && value !== undefined) out[key] = value;
   }
   out.TMPDIR = tmpDir;
+  out.TMPPREFIX = join(tmpDir, "zsh");
   if (env.EVALS_FORWARD_PROXY === "1") {
     out.EVALS_FORWARD_PROXY = "1";
     for (const key of PROXY_ENV_KEYS) {
