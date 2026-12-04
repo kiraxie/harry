@@ -2047,6 +2047,44 @@ test("snapshotPlugin: the content hash changes with any file's content", () => {
   }
 });
 
+test("snapshotPlugin: a symlinked file or dir is copied as a real one", () => {
+  const root = tmpDir("harry-evals-linked-src-");
+  const out = tmpDir("harry-evals-snap-");
+  try {
+    const real = mkdirOf(path.join(root, "real"));
+    const src = mkdirOf(path.join(root, "src"));
+    for (const d of ["commands", "skills"]) {
+      mkdirSync(path.join(real, d));
+      writeFileSync(path.join(real, d, "f.md"), "text\n");
+    }
+    for (const d of [".claude-plugin", "commands", "agents", "references"])
+      mkdirSync(path.join(src, d));
+    writeFileSync(path.join(real, "HARRY.md"), "# laws\n");
+    symlinkSync(path.join(real, "HARRY.md"), path.join(src, "HARRY.md"));
+    symlinkSync(path.join(real, "skills"), path.join(src, "skills"));
+    symlinkSync(path.join(real, "commands", "f.md"), path.join(src, "commands", "f.md"));
+
+    const { dir } = snapshotPlugin(out, src);
+    const entries = readdirSync(dir, { recursive: true, withFileTypes: true });
+    const kinds = entries.map((e) => [
+      path.relative(dir, path.join(e.parentPath, e.name)),
+      e.isSymbolicLink() ? "link" : e.isFile() ? "file" : "dir",
+    ]);
+    assert.deepEqual(Object.fromEntries(kinds), {
+      ".claude-plugin": "dir",
+      "HARRY.md": "file",
+      agents: "dir",
+      commands: "dir",
+      "commands/f.md": "file",
+      references: "dir",
+      skills: "dir",
+      "skills/f.md": "file",
+    });
+  } finally {
+    for (const d of [root, out]) rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test("scoreResults: a group whose trials ran under two tool setups is marked mixed", () => {
   const trial = (toolSetup: string) => ({
     id: "c",

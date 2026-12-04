@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, resolve } from "node:path";
+import { readdirSync, realpathSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, resolve } from "node:path";
 import { buildBaseEnv, type Env, findOnPath } from "./evals-env.mts";
 
 export interface Jail {
@@ -81,8 +81,11 @@ export function trialJail(
 //   - $HOME is resolved HARD: an un-normalized jail root that doesn't match un-jails
 //     $HOME with NO error while the run still reports "sandboxed", so a failure
 //     throws and the session never launches.
-//   - the readable files (the runner script and its modules) are resolved hard too:
-//     the post-session child cannot run without them.
+//   - the runner script and its modules' dir are resolved hard too: the post-session
+//     child cannot run without them. In mutator's worker that dir, or the files in it,
+//     are symlinks into the checkout, and following one reads both the link and its
+//     target, so each gets a rule. A dangling link in the dir is skipped: it has
+//     nothing to read.
 //   - the writable dirs are best-effort: one that can't be resolved is dropped
 //     (safe-fail: it just stays unwritable), so they match real kernel paths
 //     (/var → /private/var).
@@ -143,7 +146,14 @@ function resolveJailPaths({
     allowWrite: [configDir, workDir, tmpDir].map(canonical).filter((p): p is string => p !== null),
     tmpDir: realTmpDir ?? tmpDir,
     script: script ? realpathSync(script) : null,
-    allowRead: allowRead.map((p) => realpathSync(p)),
+    allowRead: allowRead.flatMap((dir) => [
+      resolve(realpathSync(dirname(dir)), basename(dir)),
+      realpathSync(dir),
+      ...readdirSync(dir, { withFileTypes: true })
+        .filter((e) => e.isSymbolicLink())
+        .map((e) => canonical(resolve(dir, e.name)))
+        .filter((p) => p !== null),
+    ]),
     trees: treeList,
     execDirs: jailExecDirs(treeList),
     pathEntries: buildBaseEnv(env)

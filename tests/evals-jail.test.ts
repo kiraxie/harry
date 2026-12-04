@@ -57,6 +57,7 @@ function jailOf({
   bin = process.execPath,
   gitBin,
   gitExecPath,
+  allowRead,
   env = { PATH: "/usr/bin:/bin" },
 }: {
   dir: string;
@@ -67,6 +68,7 @@ function jailOf({
   bin?: string;
   gitBin?: string;
   gitExecPath?: string;
+  allowRead?: string[];
   env?: Record<string, string | undefined>;
 }) {
   const jail = trialJail(SANDBOX, {
@@ -77,6 +79,7 @@ function jailOf({
     bin,
     gitBin,
     gitExecPath,
+    allowRead,
     env,
   });
   assert.ok(jail, "a sandbox context yields a jail");
@@ -688,6 +691,69 @@ test(GOLDEN_PATHS, () => {
     );
     assert.equal(jail.tmpDir, r("trial", "tmp"), "the trial's temp dir is handed back real");
     assert.ok(!jail.profile.includes(link), "no rule is spelled through a symlink");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test(
+  "trialJail under REAL sandbox-exec: symlinks in a readable dir open their targets and nothing beside them",
+  DARWIN_ONLY,
+  () => {
+    const root = realpathSync(tmpDir("harry-sb-links-"));
+    try {
+      const home = path.join(root, "home");
+      const trial = path.join(root, "trial");
+      const checkoutLib = path.join(home, "checkout", "lib");
+      const linkedDir = path.join(home, "linked-dir", "lib");
+      const linkedFile = path.join(home, "linked-file", "lib");
+      for (const d of [trial, checkoutLib, path.dirname(linkedDir), linkedFile]) {
+        mkdirSync(d, { recursive: true });
+      }
+      const target = path.join(checkoutLib, "a.mts");
+      const besideTarget = path.join(checkoutLib, "b.mts");
+      const besideLib = path.join(home, "checkout", "secret");
+      const besideLink = path.join(home, "linked-dir", "secret");
+      const besideFileLib = path.join(home, "linked-file", "secret");
+      for (const f of [target, besideTarget, besideLib, besideLink, besideFileLib]) {
+        writeFileSync(f, "text\n");
+      }
+      symlinkSync(checkoutLib, linkedDir);
+      symlinkSync(target, path.join(linkedFile, "a.mts"));
+
+      const readable = (lib: string, files: string[]) => {
+        const { profile } = jailOf({ home, dir: trial, allowRead: [lib] });
+        return files.filter(
+          (f) => spawnSync("/usr/bin/sandbox-exec", ["-p", profile, "/bin/cat", f]).status === 0,
+        );
+      };
+      const viaDir = path.join(linkedDir, "a.mts");
+      assert.deepEqual(
+        readable(linkedDir, [viaDir, target, besideLib, besideLink]),
+        [viaDir, target],
+        "the dir is a symlink",
+      );
+      const viaFile = path.join(linkedFile, "a.mts");
+      assert.deepEqual(
+        readable(linkedFile, [viaFile, target, besideTarget, besideLib, besideFileLib]),
+        [viaFile, target],
+        "a file in the dir is a symlink",
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("trialJail: a dangling symlink in a readable dir does not stop the jail", () => {
+  const root = realpathSync(tmpDir("harry-sb-dangling-"));
+  try {
+    const lib = path.join(root, "lib");
+    const trial = path.join(root, "trial");
+    for (const d of [lib, trial]) mkdirSync(d);
+    symlinkSync(path.join(root, "missing"), path.join(lib, ".#a.mts"));
+    const { profile } = jailOf({ dir: trial, allowRead: [lib] });
+    assert.ok(profile.includes(`(subpath "${lib}")`), "the dir itself is still readable");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

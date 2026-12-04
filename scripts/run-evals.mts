@@ -940,7 +940,7 @@ export function snapshotPlugin(root: string, from: string = pluginRoot): PluginC
   const made = resolve(mkdtempSync(join(root, "harry-evals-plugin-")));
   const dir = realpathSync(made);
   for (const entry of PLUGIN_PAYLOAD)
-    cpSync(join(from, entry), join(dir, entry), { recursive: true });
+    cpSync(join(from, entry), join(dir, entry), { recursive: true, dereference: true });
   const hash = createHash("sha256");
   const walk = (rel: string): void => {
     const abs = join(dir, rel);
