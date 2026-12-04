@@ -37,6 +37,8 @@ The rule is `references/tier-gates.md` **Red-green for an instruction edit**. Wh
 - For a rule the old text never stated, the expected old answer is "the text is silent; the
   model decides", not the unsafe outcome.
 - The old side's fixture shows only output the old code really prints.
+- No `CLAUDE.md` or `CLAUDE.local.md` sits between the repo root and the fixture: the harness
+  loads it into the probe's context, and the old side sees the new text.
 - A prompt that asks for a code change comes with the code, or says none is needed.
 - An edit that only moves rules is probed on every rule whose sentence changed form.
 - A fix that changes a rule re-runs the fixtures that covered that rule before, and takes its
