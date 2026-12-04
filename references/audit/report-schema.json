@@ -111,9 +111,10 @@
           "remediation": {
             "type": "object",
             "properties": {
-              "strategy": { "type": "string", "description": "The smallest change that removes the cost. Do not propose abstraction beyond what the cost justifies." },
+              "strategy": { "type": "string", "pattern": "\\S", "description": "The change that removes the cause of the cost, even when a smaller one would remove the cost at this site only. Do not propose abstraction beyond what the cost justifies." },
               "target": { "type": "string", "description": "For hoist findings: the canonical version and the designated shared destination." },
-              "effort": { "type": "string", "enum": ["low", "medium", "high"] }
+              "effort": { "type": "string", "enum": ["low", "medium", "high"], "description": "The effort of strategy, not of short_term." },
+              "short_term": { "type": "string", "pattern": "\\S", "description": "Only when strategy is not simple: the smaller change to make first, and what it leaves in place. Omit the field otherwise. Never a workaround (treats the symptom of a cause that can be fixed)." }
             },
             "required": ["strategy"],
             "additionalProperties": false
@@ -121,7 +122,7 @@
           "classification": {
             "type": "string",
             "enum": ["fix-now", "tracked-debt", "accepted"],
-            "description": "fix-now: cheap and in the path of active work. tracked-debt: real cost, needs its own effort. accepted: cost low enough to live with, recorded so it isn't re-litigated."
+            "description": "Judged on remediation.strategy, not on short_term. fix-now: cheap and in the path of active work. tracked-debt: real cost, needs its own effort. accepted: cost low enough to live with, recorded so it isn't re-litigated."
           },
           "severity": {
             "type": "object",

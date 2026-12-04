@@ -77,7 +77,8 @@ keeps only what must be known before acting (HARRY.md **Code**, HARRY.md **Root 
 - **The ladder** (after understanding the problem; stop at the first rung that holds): needs
   to exist at all (YAGNI) → already in this codebase → stdlib → native platform feature →
   already-installed dependency → one line → minimal code that works. It shortens the
-  solution, never the correctness infrastructure. No interface with one implementation, no
+  chosen solution (HARRY.md **Talk** says how one is chosen), never the correctness
+  infrastructure. No interface with one implementation, no
   factory for one product, no config for a constant; deletion over addition; boring over
   clever.
 - **Optimize on evidence, never on imagination.** No cache, index, memoization or clever
@@ -146,8 +147,9 @@ keeps only what must be known before acting (HARRY.md **Code**, HARRY.md **Root 
   beyond the one it targets; a password reset that also sets `shouldChangePassword=true`
   is the next bug, not a detail.
 - **Findings carry their structural fix.** Every review finding reaches the user with its
-  long-term structural fix; a short-term one only when that is not simple; a workaround
-  (treats the symptom, leaves the cause) never.
+  long-term structural fix, the cleanest fit HARRY.md **Talk** asks for; a short-term one
+  only when that is not simple; a workaround (treats the symptom of a cause that can be fixed)
+  never.
 - **Automated findings are suggestions.** External or automated review findings (the Codex
   review lane, `/audit`, CodeRabbit) are verified against *this* codebase, not obeyed —
   graded by source (the user is trusted and always in control; automated review is not), and dismissing one needs

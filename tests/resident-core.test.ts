@@ -12,7 +12,7 @@ import { headingSection } from "./section.ts";
 // standard loads it.
 
 // Exact count, no headroom: raise it only for a rule every session needs before acting.
-const CORE_WORDS = 1053;
+const CORE_WORDS = 1153;
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const flatten = (text: string): string => text.replace(/\s+/g, " ").replace(/[*`]/g, "");
 const raw = (rel: string): string => readFileSync(path.join(repoRoot, rel), "utf-8");
@@ -45,6 +45,22 @@ test("Engineering judgment keeps its bullets, in order", () => {
     ],
     "Engineering judgment gained or lost a bullet. HARRY.md Code hands this section its exceptions to measuring first, so a bullet that changes what measuring first allows tiers Major (references/tier-gates.md Promotion rules): re-pin on purpose",
   );
+});
+
+test("a workaround is defined the same way everywhere it is defined", () => {
+  const definitions = [...MARKDOWN_CORPUS, "references/audit/report-schema.json"].flatMap((rel) =>
+    [...plain(rel).matchAll(/workaround \(treats[^)]*\)/gi)].map((m) => ({
+      rel,
+      text: m[0].toLowerCase(),
+    })),
+  );
+  assert.equal(new Set(definitions.map((d) => d.text)).size, 1, JSON.stringify(definitions));
+  assert.deepEqual(definitions.map((d) => d.rel).sort(), [
+    "HARRY.md",
+    "references/audit/DEEP-DIVE.md",
+    "references/audit/report-schema.json",
+    "references/review-rubric.md",
+  ]);
 });
 
 test("the main-checkout store rule has one home, and every first writer reads it", () => {

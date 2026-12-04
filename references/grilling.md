@@ -36,7 +36,8 @@ Two kinds of unknowns; treat them oppositely.
     the code actually does, surface the contradiction as a question. *"Your code cancels
     whole orders, but you said partial cancellation exists — which is it?"*
 - **A decision belongs to the user.** Put each one to them — but always with a
-  **recommended answer**, so they react to a proposal, not a blank prompt.
+  **recommended answer**, so they react to a proposal, not a blank prompt. It is chosen,
+  and its scope stated, as HARRY.md **Talk** says.
 
 ## Destination pinning
 

@@ -5,6 +5,22 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Recommendations are the cleanest fit, not the smallest change.** When harry
+  offers a choice or proposes a fix, it first looks at the problem itself and the
+  structure around it. It recommends the solution that fits best, even when that is
+  more work, and says what it changes and what it adds over the smallest option.
+  `/harry:audit` recommends the same way. When the cause is out of reach, such as a
+  bug in a closed-source library, a recommendation or a review finding may offer a
+  way around it. An audit finding whose remediation is not simple may carry a
+  short-term fix too (`remediation.short_term` in `findings.json`); its effort and
+  bucket describe the remediation. Older `findings.json` files stay valid, except one
+  with a blank `remediation.strategy`, which is now refused. Run `/harry:sync` to pick
+  up the new law.
+
 ## [0.28.0] - 2026-12-01
 
 ### Added

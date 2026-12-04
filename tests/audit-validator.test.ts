@@ -68,6 +68,13 @@ for (const { name, finding } of [
   { name: "a complete low-value-tests finding", finding: lowValueFinding(RETENTION) },
   { name: "a finding whose test guards nothing", finding: lowValueFinding(GUARDS_NOTHING) },
   {
+    name: "a finding with a short-term fix",
+    finding: {
+      ...lowValueFinding(RETENTION),
+      remediation: { strategy: "store UTC in the column", short_term: "one shared parser" },
+    },
+  },
+  {
     name: "a rejected finding",
     finding: { verdict: "rejected", title: "retry test", reason: "guards the public retry API" },
   },
@@ -466,6 +473,17 @@ test("a pattern failure says why the field matters", () => {
     /retention_check\.detects: must match pattern \/\\S\/, got " " — What the test checks/,
   );
 });
+
+for (const [field, remediation] of [
+  ["strategy", { strategy: " " }],
+  ["short_term", { strategy: "store UTC in the column", short_term: " " }],
+] as const) {
+  test(`a blank remediation.${field} fails`, () => {
+    const run = validate({ ...lowValueFinding(RETENTION), remediation });
+    assert.equal(run.status, 1, run.out);
+    assert.match(run.out, new RegExp(`remediation\\.${field}: must match pattern`));
+  });
+}
 
 for (const remediation of ["delete the test", null]) {
   test(`a remediation of ${JSON.stringify(remediation)} fails only for its type`, () => {

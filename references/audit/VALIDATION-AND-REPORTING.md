@@ -122,7 +122,7 @@ Write the human-readable deliverables **last**, so verification (Round 5) never 
 - **One-paragraph health assessment** — honest overall posture, calibrated (say what's solid).
 - **What this codebase is** and the intent baseline it was measured against.
 - **Findings table** — severity (HIGH/MODERATE/LOW), dimension, title, one-line cost, bucket.
-- **Each finding** — the concrete cost, evidence (`file:line`), remediation, severity rationale (blast × churn), and its **bucket**:
+- **Each finding** — the concrete cost, evidence (`file:line`), remediation (its `strategy`, then its `short_term` when it has one, as the short-term fix), severity rationale (blast × churn), and its **bucket**, judged on the `strategy`:
   - **fix-now** — cheap and in the blast radius of active work; do it in the next PR touching that area (the "clean legacy in the scope you touch" case).
   - **tracked-debt** — real cost, needs its own effort; belongs in a ticket/debt ledger with the concrete_cost as justification.
   - **accepted** — noted, but the cost is low enough to live with; recorded so it isn't re-litigated next run.

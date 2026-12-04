@@ -90,9 +90,13 @@ Return ONLY findings that clear the cost bar. For each, provide:
   same contract — name that keeper, and the owner mutation to run at deletion, which
   must turn the keeper red. `guards-nothing`: no bug can turn the test red, so there is
   no contract to keep proving — give the reason instead.
-- remediation: the smallest change that removes the cost. For hoist findings, name the
+- remediation: the change that removes the cause of the cost, even when a smaller one
+  would remove the cost at this site only. For hoist findings, name the
   canonical version and the designated shared destination. Do NOT propose new abstraction
   beyond what the cost justifies.
+- short_term (only when the remediation is not simple): the smaller change to make first,
+  and what it leaves in place. Leave it out otherwise. Never a workaround (treats the
+  symptom of a cause that can be fixed).
 - severity: blast_radius (how much code/how many call sites) and change_likelihood (churn),
   then overall HIGH/MODERATE/LOW per those two axes.
 - confidence + why (note anything you couldn't fully trace).
