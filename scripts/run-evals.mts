@@ -609,7 +609,7 @@ const AUTH_HINT =
   "set exactly one of EVALS_ANTHROPIC_API_KEY (a console API key) or " +
   "EVALS_CLAUDE_CODE_OAUTH_TOKEN (a subscription token from `claude setup-token`), " +
   "read from a file only you can read so it is never printed, e.g. " +
-  'EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)"';
+  'EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)"';
 
 // An empty or whitespace-only value is unset: `EVALS_X="$(cat missing-file)"` must not
 // count as a choice.

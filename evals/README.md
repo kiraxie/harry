@@ -120,15 +120,15 @@ in shell history, or in the terminal:
 
 ```sh
 mkdir -p ~/.config/harry
-(umask 077 && : > ~/.config/harry/evals.token)   # create it empty, mode 0600
-# Paste the token into that file with your editor; do not `echo` it into place.
+(umask 077 && : > ~/.config/harry/evals.key)   # create it empty, mode 0600
+# Paste the key into that file with your editor; do not `echo` it into place.
 
-EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)" \
+EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" \
   node scripts/run-evals.mts run --condition candidate --model claude-sonnet-4-5 \
   --out evals/results/run.jsonl
 ```
 
-The same pattern works for `EVALS_ANTHROPIC_API_KEY` with a key file of its own.
+The same pattern works for `EVALS_CLAUDE_CODE_OAUTH_TOKEN` with a token file of its own.
 
 **The seeded-credential fallback is gone.** The runner used to copy
 `.credentials.json` from your real config dir into each condition dir when no
@@ -170,7 +170,7 @@ looking like three genuine non-compliances.
 
 ```sh
 # Run each case three times; the majority verdict rides out one-off noise.
-EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)" \
+EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" \
 node scripts/run-evals.mts run --condition candidate --model claude-sonnet-4-5 \
   --trials 3 --out evals/results/run.jsonl
 ```
@@ -459,8 +459,8 @@ Every result line also records `claudeVersion`, read once per run with
 enforces the tool limits a trial ran under.
 
 ```sh
-# Release gate, sandboxed: each agentic trial jailed, token read from a file.
-EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)" EVALS_SANDBOX=1 \
+# Release gate, sandboxed: each agentic trial jailed, key read from a file.
+EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" EVALS_SANDBOX=1 \
   node scripts/run-evals.mts run --condition candidate --model claude-sonnet-4-5 \
   --agentic --trials 3 --out evals/results/run.jsonl
 ```
@@ -524,14 +524,14 @@ rather than a silent skip, so you never spend on one by accident.
 
 ```sh
 # Text cases only (agentic ones are skipped with a notice):
-EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)" \
+EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" \
 node scripts/run-evals.mts run --condition candidate --model claude-sonnet-4-5 \
   --out evals/results/run.jsonl
 
 # Release gate: include agentic cases AND repeat each 3× so the majority verdict
 # rides out one-off noise (real, heavier spend — this is the gate you run before
 # shipping a HARRY.md change):
-EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)" \
+EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" \
 node scripts/run-evals.mts run --condition candidate --model claude-sonnet-4-5 \
   --agentic --trials 3 --out evals/results/run.jsonl
 ```
@@ -721,16 +721,16 @@ node scripts/run-evals.mts validate
 
 # Real spend: run BOTH conditions into the SAME --out file (run appends, so
 # score can contrast baseline against candidate in one table). Every `run` needs
-# exactly one credential (see Authentication); these read the token from its file.
-EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)" \
+# exactly one credential (see Authentication); these read the key from its file.
+EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" \
 node scripts/run-evals.mts run --condition baseline  --model claude-sonnet-4-5 \
   --out evals/results/run.jsonl
-EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)" \
+EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" \
 node scripts/run-evals.mts run --condition candidate --model claude-sonnet-4-5 \
   --out evals/results/run.jsonl
 
 # A subset by id, or set the model via env:
-EVALS_CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/harry/evals.token)" \
+EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" \
 EVALS_MODEL=claude-sonnet-4-5 node scripts/run-evals.mts run \
   --condition candidate --cases tier-small-feature,debt-shortcut --out evals/results/run.jsonl
 
