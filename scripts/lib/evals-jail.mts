@@ -85,7 +85,8 @@ export function trialJail(
 //     child cannot run without them. In mutator's worker that dir, or the files in it,
 //     are symlinks into the checkout, and following one reads both the link and its
 //     target, so each gets a rule. A dangling link in the dir is skipped: it has
-//     nothing to read.
+//     nothing to read. They stay .mts: as .ts, node would read package.json to tell
+//     they are ESM, and the jail denies it.
 //   - the writable dirs are best-effort: one that can't be resolved is dropped
 //     (safe-fail: it just stays unwritable), so they match real kernel paths
 //     (/var → /private/var).

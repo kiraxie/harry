@@ -642,7 +642,8 @@ probe works and the model genuinely no longer branches.
 
 Prompts are realistic user requests and never mention harry or the laws — asking
 "would you classify this?" would cue the answer. Checks are robust regexes, not
-exact phrases.
+exact phrases. A prompt that asks for a code change comes with the code in its directory, or
+says the reply does not need it.
 
 ### Candidates
 

@@ -28,6 +28,24 @@ The cycle:
 
 Iron law: **no skill without a failing test first** — applies to new skills *and* edits.
 
+## Probing an instruction edit
+
+The rule is `references/tier-gates.md` **Red-green for an instruction edit**. When writing one:
+
+- The scenario states facts only: no sentence that hints at the answer, and no line whose
+  position gives it away.
+- For a rule the old text never stated, the expected old answer is "the text is silent; the
+  model decides", not the unsafe outcome.
+- The old side's fixture shows only output the old code really prints.
+- A prompt that asks for a code change comes with the code, or says none is needed.
+- An edit that only moves rules is probed on every rule whose sentence changed form.
+- A fix that changes a rule re-runs the fixtures that covered that rule before, and takes its
+  old side from the head the fix started from, not `main`. Both sides go in one fixture and
+  one reply file.
+- Save the prompt, the fixture and the reply in the unit's `.local/tmp/<branch>/` as each
+  reply returns. Write the `## Progress` line from the saved reply, quoting the sentence the
+  answer rests on.
+
 ## Bulletproofing discipline skills
 
 Discipline skills (rules the agent will be tempted to skip under pressure) need to resist

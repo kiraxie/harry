@@ -58,11 +58,7 @@ export function outline(text: string): OutlineLine[] {
   });
 }
 
-const headingRange = (
-  text: string,
-  rel: string,
-  heading: string | RegExp,
-): { lines: OutlineLine[]; first: number; next: number } => {
+export function headingSection(text: string, rel: string, heading: string | RegExp): string {
   assert.ok(
     /[\r\n]/.test(text),
     `${rel} has no line breaks: pass the raw text, not a flattened copy`,
@@ -76,24 +72,10 @@ const headingRange = (
   assert.ok(first !== -1, `${rel} no longer has a heading "${heading}"`);
   const own = lines[first]?.level ?? 0;
   const next = lines.findIndex((line, i) => i > first && line.level > 0 && line.level <= own);
-  return { lines, first, next: next === -1 ? lines.length : next };
-};
-
-export function headingSection(text: string, rel: string, heading: string | RegExp): string {
-  const { lines, first, next } = headingRange(text, rel, heading);
   return lines
-    .slice(first, next)
+    .slice(first, next === -1 ? lines.length : next)
     .map((line) => line.text)
     .join("\n");
-}
-
-export function headingLines(
-  text: string,
-  rel: string,
-  heading: string | RegExp,
-): [number, number] {
-  const { first, next } = headingRange(text, rel, heading);
-  return [first + 1, next];
 }
 
 const short = (marker: string): string =>

@@ -94,7 +94,7 @@ test("every indexOf, lastIndexOf or search in tests/ is on the allowlist", () =>
   assert.deepEqual(
     unlisted,
     [],
-    `slice or order-check by marker through tests/section.ts (section(), headingSection(), sectionLines(), headingLines(), inOrder()), or add an allowlist entry with its reason:\n${unlisted.join("\n")}`,
+    `slice or order-check by marker through tests/section.ts (section(), headingSection(), sectionLines(), inOrder()), or add an allowlist entry with its reason:\n${unlisted.join("\n")}`,
   );
 });
 

@@ -33,7 +33,7 @@ import { NO_ERROR_LINE } from "../src/lib/run-codex.ts";
 import { type Block, cites, readProse } from "./citations.ts";
 import { LINE_END_RE } from "./lines.ts";
 import { inDir, READER_CORPUS } from "./prose-dirs.ts";
-import { headingLines, headingSection, inOrder, outline, section } from "./section.ts";
+import { headingSection, inOrder, outline, section } from "./section.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(REPO_ROOT, "src/companion.ts");
@@ -1455,12 +1455,11 @@ test("AC-5: the review door lists --rereview and --fix-check in its synopsis", (
   }
 });
 
-test("AC-15: the review door, CLAUDE.md and README say review runs as codex exec, and why", () => {
+test("AC-15: the review door and README say review runs as codex exec, and why", () => {
   const because =
     "Not `codex exec review`: it answers in its own review-comment format and ignores the form the prompt asks for";
   for (const [rel, part] of [
     ...REVIEW_DOORS.map((door) => [door, "## What this does"]),
-    ["CLAUDE.md", "## Runtime architecture"],
     ["README.md", "## Codex"],
   ]) {
     const raw = readFileSync(path.join(REPO_ROOT, rel), "utf8");
@@ -1480,15 +1479,13 @@ test("AC-15: the review door, CLAUDE.md and README say review runs as codex exec
   }
 });
 
-test("AC-11: only the review door, CLAUDE.md's runtime section and README name review's codex subcommand", () => {
+test("AC-11: only the review door and README name review's codex subcommand", () => {
   const owners = new Set(["commands/review.md", "README.md"]);
   const hits = READER_CORPUS.filter((rel) => !owners.has(rel)).flatMap((rel) => {
     const raw = readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    const runtime = rel === "CLAUDE.md" ? headingLines(raw, rel, "## Runtime architecture") : null;
     return readProse(rel, raw).flatMap((block) =>
       [...block.text.matchAll(/codex\s+exec\s+review/g)]
         .map((match) => ({ at: match.index, line: block.lineAt(match.index) }))
-        .filter(({ line }) => !runtime || line < runtime[0] || line > runtime[1])
         .map(
           ({ at, line }) => `${rel}:${line}: ${block.text.slice(at, at + 80).replace(/\s+/g, " ")}`,
         ),

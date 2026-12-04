@@ -102,7 +102,7 @@ test("no module reads process.argv beyond its CLI arguments", () => {
   assert.deepEqual(hits, [], "decide the entry point with import.meta.main");
 });
 
-/** Ships to consumers: an .mjs under scripts/ (CLAUDE.md, "Lint and typecheck scope"). */
+/** Ships to consumers: an .mjs under scripts/ (CLAUDE.md **Code and builds**). */
 const ships = (rel: string): boolean => /^scripts\/.*\.mjs$/.test(rel);
 
 /** Modules that read import.meta.main: each a library whose CLI runs only as the entry. */
