@@ -202,9 +202,13 @@ milestone edit.
   flush (**Follow-ups flush**, above) and `/sync`'s migration (**Writers**, below)
   excepted — checks whether an open item (backlog or active) already holds the line — in
   its `## Notes`, its `## Why / What` or its `## Follow-ups`. The item the writer is
-  itself finishing counts only by its `## Follow-ups`, so its own unmet AC is never read
-  as recorded. A line already held takes no ruling and nothing is filed for it; each
-  writer says how it shows one.
+  itself finishing, or the item the leftover check (`references/leftover-check.md`) runs
+  on, counts only by its `## Follow-ups`, so its own unmet AC is never read as recorded;
+  for the leftover check that item also counts by its **leave as is** `## Progress`
+  records (**The item model**, above). A record
+  holds a line when its `<where>` names the same place — for a `file:line`, the same file,
+  whatever line the text has moved to — and its `<gist>` the same words. A line already
+  held takes no ruling and nothing is filed for it; each writer says how it shows one.
 - **Similar backlog items**: a writer about to open a new `status: backlog` item,
   `/sync`'s migration (**Writers**, below) and the Follow-ups flush
   (**Follow-ups flush**, above) excepted, first looks for a similar one — an open
@@ -229,8 +233,8 @@ milestone edit.
       the user names as a backlog item;
     - `/grill`'s residue manifest, for a line the user names as a backlog item;
     - finishing's **backlog** ruling on an architecture finding, on the user's naming;
-    - finishing's leftover check for a unit with no item (a leftover the user keeps,
-      at merge or before a PR opens);
+    - the leftover check for a unit with no item (`references/leftover-check.md`, run by
+      finishing and by `/leftovers`, a leftover the user keeps);
     - `/debt`, on request, for its rows that need acting on and for its sweep candidates;
     - `/retro`, for a candidate the user keeps;
     - finishing's lessons offer, for a check the user keeps;
@@ -244,22 +248,23 @@ milestone edit.
       - Critical and Important findings outside the fix range;
       - findings adjudicated to Follow-ups;
       - findings the user rules backlog before the fix wave;
-    - finishing's leftover check, on the user's say (work from the session or the
-      files with no outcome, in `skills/finishing/SKILL.md` **Leftover check, then flush
-      Follow-ups** and before a PR opens);
+    - the leftover check, on the user's say, run by finishing and by `/leftovers` (work
+      from the session or the files with no outcome, `references/leftover-check.md`
+      **Record**);
     - an author copying in a Non-Goal (**Non-Goals do not survive archiving**, below).
 - **Ruled-backlog marker**: a `## Follow-ups` line written on the user's own ruling — a
-  finding the user rules backlog, a leftover the user keeps — ends in a marker, so
-  finishing's triage keeps that ruling instead of asking again.
+  finding the user rules backlog, a leftover the user keeps as backlog — ends in a marker,
+  so finishing's triage keeps that ruling instead of asking again. A leftover kept in the
+  unit carries none, so the triage asks it (`references/leftover-check.md` **Record**).
   - Forms: `(ruled backlog)` while the user has ruled no target;
     `(ruled backlog → merge into <slug>)` or `(ruled backlog → new item <slug>)` once
     the user has. A new item's slug is chosen when the user rules the target, and the
     lines the user ruled into one new item share it.
   - Who writes it, and when: executing writes `(ruled backlog)` on each line the user's
     own ruling sends to `## Follow-ups`; finishing's triage writes the target form on
-    every line it leaves ruled backlog; `skills/finishing/SKILL.md` **Leftover check, then
-    flush Follow-ups** and `skills/finishing/SKILL.md` **Option 2** write the target form on a leftover the
-    user keeps, its target the one their list named; the flush rewrites the markers of the
+    every line it leaves ruled backlog; the leftover check (`references/leftover-check.md`
+    **Record**) writes the target form on a leftover the user keeps as backlog, its target
+    the one its list named; the flush rewrites the markers of the
     remaining lines that share a filed line's target to the merge-into form in its step 3,
     below.
   - How the triage reads it: a marked line keeps its ruling; only its target is put to

@@ -31,8 +31,8 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
  * adds it here by name, with its own reasoning. A generic "skip every blocked command's own
  * commands/<name>.md" rule would silently exempt that future file too; this list is the fix.
  *
- * Empty today: `commands/retro.md`, the one command here that carries `disable-model-invocation`,
- * never names itself, so it needs no entry (the file banner's history is why the shape exists —
+ * Empty today: the commands here that carry `disable-model-invocation` never name themselves,
+ * so they need no entry (the file banner's history is why the shape exists —
  * `commands/review.md` used to carry the flag too). A blocked name with no matching entry here
  * gets no free pass; its file is scanned in full, own-file or not.
  */
@@ -133,6 +133,26 @@ test("commands/retro.md keeps disable-model-invocation", () => {
   assert.ok(
     blockedCommandNames().includes("retro"),
     "commands/retro.md no longer sets disable-model-invocation",
+  );
+});
+
+test("commands/leftovers.md keeps disable-model-invocation", () => {
+  assert.ok(
+    blockedCommandNames().includes("leftovers"),
+    "commands/leftovers.md no longer sets disable-model-invocation",
+  );
+});
+
+test("commands/leftovers.md pre-approves only read-only git", () => {
+  const doc = readFileSync(path.join(repoRoot, "commands/leftovers.md"), "utf-8");
+  const allowed = doc.match(/^allowed-tools: (.+)$/m)?.[1] ?? "";
+  assert.equal(
+    allowed,
+    "Read, Glob, Grep, Edit, Write, Bash(git status:*), Bash(git log:*), Bash(git diff:*), " +
+      "Bash(git worktree list:*), Bash(git rev-parse:*), Bash(git branch --show-current:*), " +
+      "Bash(git merge-base:*), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), " +
+      "Bash(git ls-files:*)",
+    "a git prefix such as `git -C` or `git symbolic-ref` pre-approves commands that change state",
   );
 });
 

@@ -112,10 +112,8 @@ keeps only what must be known before acting (HARRY.md **Code**, HARRY.md **Root 
 
   Only real work outside the AC grows the unit, so only it goes to the user. A step that puts
   every ruling to the user anyway uses these as its recommendations, a real one inside the AC
-  as **fix now**. A step after the merge menu, where **fix now** is closed (finishing's
-  leftover check, `skills/finishing/SKILL.md` **Execute the choice**), sorts by the real
-  check and the related check, AC or no AC: real and related → **backlog**, anything else →
-  **leave as is**. A line the user
+  as **fix now**. The leftover check, where **fix now** is closed, sorts by the real
+  check and the related check as `references/leftover-check.md` **List** sets. A line the user
   already ruled, marked as the "Ruled-backlog marker" bullet of
   `references/doc-types.md` **Lifecycle rules** says where it was written, keeps that
   ruling as its recommendation. This is not the re-review's stop on findings returning in one area

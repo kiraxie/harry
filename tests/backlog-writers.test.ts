@@ -26,8 +26,8 @@ const WRITERS = [
   "findings the user rules backlog before the fix wave",
   "executing: follow-on work found mid-build",
   "finishing's backlog ruling",
-  "finishing's leftover check for a unit with no item",
-  "finishing's leftover check",
+  "the leftover check for a unit with no item (`references/leftover-check.md`, run by finishing and by `/leftovers`",
+  "the leftover check, on the user's say, run by finishing and by `/leftovers`",
   "`/debt`, on request",
   "`/retro`, for a candidate the user keeps",
   "finishing's lessons offer, for a check the user keeps",
@@ -54,12 +54,12 @@ const SIMILAR_SITES: { file: string; snippet: string }[] = [
     snippet: "always lands in a `status: backlog` item, never only in the reply",
   },
   {
-    file: "skills/finishing/SKILL.md",
-    snippet: "A kept leftover is appended to the item's `## Follow-ups`",
+    file: "references/leftover-check.md",
+    snippet: "Any other kept leftover is appended to the item's `## Follow-ups`",
   },
   {
-    file: "skills/finishing/SKILL.md",
-    snippet: "- **Conversation leftovers, before `gh pr create`.**",
+    file: "references/leftover-check.md",
+    snippet: "A kept one lands at once in a `status: backlog` item",
   },
   { file: "references/debt-audit.md", snippet: "row as a `status: backlog` item" },
   {
@@ -154,6 +154,7 @@ test("every site that writes a backlog item's Notes entry cites The item model",
     [SIMILAR, bullets.get(SIMILAR) ?? ""],
     ...[
       ["skills/finishing/SKILL.md", "For each line, file it as a `status: backlog` entry"],
+      ["references/leftover-check.md", "A kept one lands at once in a `status: backlog` item"],
       ["references/debt-audit.md", "row as a `status: backlog` item"],
       ["commands/retro.md", "A kept candidate is filed as a `status: backlog` item"],
       ["skills/finishing/SKILL.md", "A check the user keeps is filed as a `status: backlog` item"],
@@ -195,12 +196,11 @@ test("the ruled-backlog marker's target forms live only in its own Lifecycle bul
 const MARKER_SITES: { file: string; snippet: string }[] = [
   { file: "skills/finishing/SKILL.md", snippet: "keeps its ruling, and only its target is asked" },
   { file: "skills/finishing/SKILL.md", snippet: "the line stays, its marker carrying" },
-  { file: "skills/finishing/SKILL.md", snippet: "A kept leftover is appended to the item's" },
-  { file: "skills/finishing/SKILL.md", snippet: "at the target its marker names" },
   {
-    file: "skills/finishing/SKILL.md",
-    snippet: "- **Conversation leftovers, before `gh pr create`.**",
+    file: "references/leftover-check.md",
+    snippet: "Any other kept leftover is appended to the item's",
   },
+  { file: "skills/finishing/SKILL.md", snippet: "at the target its marker names" },
   { file: "skills/executing/SKILL.md", snippet: "A line the user's own ruling sends to" },
   { file: "references/review-rubric.md", snippet: "A line the user already ruled" },
 ];
@@ -264,7 +264,7 @@ const CITES_ALREADY = new RegExp(
   `"${ALREADY}" bullet of \`references/doc-types\\.md\` Lifecycle rules`,
 );
 const ALREADY_SITES: { file: string; snippet: string }[] = [
-  { file: "skills/finishing/SKILL.md", snippet: "Skip anything already" },
+  { file: "references/leftover-check.md", snippet: "Skip anything already" },
   { file: "skills/finishing/SKILL.md", snippet: "a check an open item already holds" },
   { file: "commands/retro.md", snippet: "already recorded in" },
 ];
@@ -304,4 +304,29 @@ test("the Already recorded rule excepts the flush and /sync's migration, and nei
   );
   const citing = OUTSIDE_SIMILAR.filter((f) => flat(read(f)).includes(ALREADY));
   assert.deepEqual(citing, [], `these files name ${ALREADY} though the bullet excepts them`);
+});
+
+const LEFTOVER_CHECK = "references/leftover-check.md";
+const RUNS_CHECK = /\brun the leftover check \(references\/leftover-check\.md\)/i;
+const STAGES = ["built", "in progress"];
+const stageCited = (text: string, stage: string): boolean => text.includes(`\`${stage}\``);
+
+test("every caller of the leftover check sets a stage the check defines", () => {
+  const stageBullet =
+    labelledItems(headingSection(read(LEFTOVER_CHECK), LEFTOVER_CHECK, "## Inputs")).find(
+      (item) => item.label === "Stage",
+    )?.body ?? "";
+  const undefinedStages = STAGES.filter((st) => !stageCited(stageBullet, st));
+  assert.deepEqual(undefinedStages, [], `${LEFTOVER_CHECK} Inputs no longer defines these stages`);
+  const calls = SHIPPED_MARKDOWN.filter((f) => f !== LEFTOVER_CHECK).flatMap((file) =>
+    sentences(read(file))
+      .map((s) => s.replace(/\s+/g, " "))
+      .filter((s) => RUNS_CHECK.test(s.replaceAll("\u0060", "")))
+      .map((s) => ({ file, s })),
+  );
+  assert.ok(calls.length >= 3, "the scan no longer finds finishing's and /leftovers' calls");
+  const unset = calls
+    .filter(({ s }) => !STAGES.some((st) => s.includes(`at stage \`${st}\``)))
+    .map(({ file, s }) => `${file}: ${s.slice(0, 100)}`);
+  assert.deepEqual(unset, [], "a call to the leftover check sets no stage the check defines");
 });

@@ -40,7 +40,7 @@ Any red line (security/auth/money/delete/migration/external contract/cross-bound
 harry's commands share the `/harry:` namespace. The one whose bare name collides
 with a Claude Code built-in — `/harry:review` —
 **must** be typed with the prefix, or the built-in runs instead; the rest
-(`/harry:sync`, `/harry:ask`, `/harry:debate`, `/harry:debt`, `/harry:audit`, `/harry:grill`, `/harry:rethink`, `/harry:refactor`, `/harry:retro`, `/harry:wait-what`, `/harry:next`)
+(`/harry:sync`, `/harry:ask`, `/harry:debate`, `/harry:debt`, `/harry:audit`, `/harry:grill`, `/harry:rethink`, `/harry:refactor`, `/harry:retro`, `/harry:leftovers`, `/harry:wait-what`, `/harry:next`)
 accept the bare name when unambiguous.
 
 `/harry:sync` does three things: deploys harry's resident laws (`HARRY.md`, which
@@ -81,6 +81,7 @@ Claude-native or local scripts.
 | `/harry:refactor <audit findings \| items>` | Carry out picked refactors without changing behavior — each item confirmed, an approved guard-test list proven to catch a break, then built through the pipeline |
 | `/harry:sync [--tools] [--remove] [--force]` | Set up or resync harry here — wire the resident laws, add the `.gitignore` block, migrate legacy spec/plan docs; `--tools` installs the metrics tools |
 | `/harry:retro` | Look back on the current session for what in the agent's environment slowed or misled it; ranked proposals, the kept ones filed as backlog items. Typed by you only — the model never starts it |
+| `/harry:leftovers` | Before you close a session, list what it left undone — open questions, deferred work, `DEBT:` markers with no ceiling — and the git state it leaves (uncommitted changes, unpushed commits, worktrees); the leftovers you keep are recorded. Typed by you only — the model never starts it |
 | `/harry:wait-what` | Re-explain harry's previous message once, in plainer words — one-shot, not a mode |
 | `/harry:next [slug]` | Pick the next unit from `.local/INDEX.md`, or brief a named one — in flight, blocked, done or clear to start, and its tier; writes nothing |
 
@@ -140,7 +141,7 @@ These auto-trigger (no slash command); they are the pipeline:
 ```text
 HARRY.md            resident laws (loaded via @)
 skills/             brainstorming · executing · finishing
-commands/           review · ask · debate · debt · sync · audit · grill · rethink · refactor · retro · wait-what · next
+commands/           review · ask · debate · debt · sync · audit · grill · rethink · refactor · retro · leftovers · wait-what · next
 references/         on-demand tables + techniques (tier gates, claim→evidence, red-green, ...)
 src/ + dist/        companion CLI — ask/review via the codex CLI, metrics (bundled via build.mjs)
 scripts/            install.mjs · init.mjs · lib/markers.mjs · lib/stale-entries.mjs · lib/tools.mjs · lib/path-search.mjs · lib/atomic-write.mjs
