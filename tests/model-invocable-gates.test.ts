@@ -129,26 +129,14 @@ test("/review is model-invocable, so the executing skill can call it", () => {
   );
 });
 
-test("commands/retro.md keeps disable-model-invocation", () => {
-  assert.ok(
-    blockedCommandNames().includes("retro"),
-    "commands/retro.md no longer sets disable-model-invocation",
-  );
-});
-
-test("commands/leftovers.md keeps disable-model-invocation", () => {
-  assert.ok(
-    blockedCommandNames().includes("leftovers"),
-    "commands/leftovers.md no longer sets disable-model-invocation",
-  );
-});
-
-test("commands/triage.md keeps disable-model-invocation", () => {
-  assert.ok(
-    blockedCommandNames().includes("triage"),
-    "commands/triage.md no longer sets disable-model-invocation",
-  );
-});
+for (const name of ["retro", "leftovers", "triage", "recap"]) {
+  test(`commands/${name}.md keeps disable-model-invocation`, () => {
+    assert.ok(
+      blockedCommandNames().includes(name),
+      `commands/${name}.md no longer sets disable-model-invocation`,
+    );
+  });
+}
 
 test("commands/leftovers.md pre-approves only read-only git", () => {
   const doc = readFileSync(path.join(repoRoot, "commands/leftovers.md"), "utf-8");

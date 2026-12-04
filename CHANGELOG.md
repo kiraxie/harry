@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/harry:recap` says what a unit did and where it stands.** After a break, type
+  `/harry:recap`. It replies with what the current unit built or fixed (each with its
+  commit, and the turn when this session made it), where the work stands, the
+  decisions waiting on you and the next step. In a new session it works from the item
+  and git alone. It writes nothing. Typed by you only.
 - **`/harry:triage` merges several reviews into one ruled table.** After running more
   than one review of a change, type `/harry:triage` (optionally with a PR number or
   review files). It dedupes the findings, rules each one real or not with its reason,
