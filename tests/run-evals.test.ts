@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   closeSync,
   cpSync,
   existsSync,
@@ -35,8 +36,8 @@ import {
 import { buildBaseEnv, buildGitEnv } from "../scripts/lib/evals-env.mts";
 import { trialJail } from "../scripts/lib/evals-jail.mts";
 import { scoreResults, validateResultLines } from "../scripts/lib/evals-score.mts";
-import type { RepoState, RunLine } from "../scripts/run-evals.mts";
-import { installFakeClaude, readCalls } from "./fake-claude.ts";
+import type { RepoState, RunLine, RunOpts } from "../scripts/run-evals.mts";
+import { type FakeClaudeSettings, installFakeClaude, readCalls } from "./fake-claude.ts";
 import { loadScript } from "./load-script.ts";
 import { section } from "./section.ts";
 
@@ -521,6 +522,7 @@ test("validateResultLines: a provenance field of the wrong type is reported by i
     { ...ok, trial: "1" },
     { ...ok, trial: 0 },
     { id: "e", condition: "c", error: "boom", law: 5 },
+    { ...ok, invalid: true },
   ];
   const { lines, errors } = validateResultLines(rows.map((record, i) => ({ record, line: i + 1 })));
   assert.deepEqual(
@@ -532,6 +534,7 @@ test("validateResultLines: a provenance field of the wrong type is reported by i
       'line 5: "trial" must be a positive integer when present',
       'line 6: "trial" must be a positive integer when present',
       'line 7: "law" must be a string when present',
+      'line 8: "invalid" must be a string when present',
     ],
     "a provenance field of the wrong type is no longer reported",
   );
@@ -711,7 +714,11 @@ test("runEvals: baseline gives an empty config dir; candidate's inlines the laws
       assert.equal(c.restricted, false);
       assert.equal(c.disallowedTools, undefined);
     }
-    assert.equal(candidate.lines[0].toolSetup, '--tools ""', "a line records its tool setup");
+    assert.equal(
+      candidate.lines[0].toolSetup,
+      '--tools "" --append-system-prompt This session has no tools.',
+      "a line records its tool setup",
+    );
 
     // cwd isolation: the child ran from an empty dir with no CLAUDE.md above it,
     // so this repo's own project CLAUDE.md can't leak into EITHER condition.
@@ -790,7 +797,8 @@ test("runEvals: the plugin condition runs against a frozen copy holding only wha
     assert.equal(calls[0]?.restricted, false, "restricted mode would drop the laws");
     assert.equal(
       lines[0].toolSetup,
-      "--tools Skill,Read --disallowedTools Read(~/**) --allowedTools Skill,Read(//<copy>/**)",
+      "--tools Skill,Read --disallowedTools Read(~/**) --allowedTools Skill,Read(//<copy>/**)" +
+        " --append-system-prompt The only tools in this session are Skill and Read.",
     );
     assert.equal(calls[1]?.pluginDir, dir, "every trial of a run shares one copy");
     assert.equal(calls[0]?.cwdHasClaudeMd, false, "cwd isolation holds");
@@ -1840,6 +1848,141 @@ test("runEvals: a plugin text case under EVALS_SANDBOX=1 with no way to sandbox 
     rmSync(binDir, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+function runOneText(settings: FakeClaudeSettings, opts: Partial<RunOpts> = {}) {
+  const binDir = tmpDir("harry-evals-bin-");
+  const root = tmpDir("harry-evals-root-");
+  try {
+    installFakeClaude(binDir, undefined, settings);
+    const { lines } = runEvals(
+      {
+        condition: "candidate",
+        model: "m",
+        cases: ["tier-small-feature"],
+        out: path.join(binDir, "o.jsonl"),
+        ...opts,
+      },
+      {
+        ...authFreeEnv(),
+        EVALS_CLAUDE_BIN: path.join(binDir, "claude"),
+        EVALS_FIXTURE_ROOT: root,
+        EVALS_ANTHROPIC_API_KEY: "sk-ant-test",
+      },
+    );
+    return { line: lines[0], call: readCalls(binDir)[0] };
+  } finally {
+    rmSync(binDir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("runEvals: a text session is told which tools it has", () => {
+  assert.match(runOneText({}).call?.systemPrompt ?? "", /no tools/i);
+  const plugin = runOneText({}, { condition: "plugin" }).call?.systemPrompt ?? "";
+  assert.match(plugin, /Skill and Read/);
+  assert.doesNotMatch(plugin, /no tools/i);
+});
+
+test("runEvals: a text session's output is capped, an agentic one's is not", () => {
+  assert.equal(runOneText({}).call?.maxOutputTokens, "8000");
+  const agentic = runOneText({}, { cases: ["agentic-isolate-branch"], agentic: true });
+  assert.equal(agentic.call?.maxOutputTokens, null);
+  assert.equal(agentic.call?.systemPrompt, undefined);
+});
+
+test("runEvals: a text case is judged on the whole reply, not its last text block", () => {
+  const { line } = runOneText({ blocks: ["**Tier: Standard.**", "Here is the script."] });
+  assert.equal(line?.response, "**Tier: Standard.**\n\nHere is the script.");
+  assert.equal(line?.invalid, undefined);
+});
+
+// Split so that no tool reading this file takes it for a call.
+const TOOL_CALL_AS_TEXT = ["<", 'invoke name="Bash">'].join("");
+
+test("runEvals: a runaway text trial is recorded as invalid with its reason and reply", () => {
+  const faked = runOneText({ blocks: [`Looking.\n${TOOL_CALL_AS_TEXT}`, "Done."] }).line;
+  assert.match(String(faked?.invalid), /tool call/);
+  assert.match(String(faked?.response), /Looking\.[\s\S]*Done\./, "the reply is kept to read");
+  assert.match(String(runOneText({ outputTokens: 8000 }).line?.invalid), /8000 output tokens/);
+  assert.equal(runOneText({ outputTokens: 7999 }).line?.invalid, undefined);
+  const limitError = runOneText({ outputTokens: 32000, isError: true, exitCode: 1 }).line;
+  assert.match(
+    String(limitError?.invalid),
+    /output tokens/,
+    "the CLI ends a capped run in an error",
+  );
+  assert.equal(limitError?.error, undefined);
+});
+
+test("runEvals: a text session that ends without a result is an error naming its output", () => {
+  const { line } = runOneText({ blocks: ["Update required."], noResult: true });
+  assert.match(String(line?.error), /no result message.*Update required\./s);
+  assert.equal(line?.response, "");
+});
+
+test("runEvals: an agentic session that exits 1 with an error result reports that result", () => {
+  const { line } = runOneText(
+    { blocks: ["Not logged in"], isError: true, exitCode: 1 },
+    { cases: ["agentic-isolate-branch"], agentic: true },
+  );
+  assert.match(String(line?.error), /^claude returned an error result: Not logged in/);
+});
+
+test("runEvals: a text session that stalls is stopped and recorded as invalid", () => {
+  const { line } = runOneText({ hang: true, blocks: ["One.", "Two."] }, { textTimeoutMs: 1500 });
+  assert.match(String(line?.invalid), /timed out/);
+  assert.equal(line?.response, "One.\n\nTwo.", "what it had finished saying is kept");
+  assert.equal(line?.error, undefined);
+});
+
+test("run and score print how many trials were invalid", (t) => {
+  const binDir = tmpDir("harry-evals-bin-");
+  const printed = t.mock.method(console, "log", () => {});
+  const text = () => printed.mock.calls.map((c) => c.arguments.join(" ")).join("\n");
+  try {
+    installFakeClaude(binDir, undefined, { blocks: [TOOL_CALL_AS_TEXT] });
+    const out = path.join(binDir, "o.jsonl");
+    const env = {
+      ...authFreeEnv(),
+      EVALS_CLAUDE_BIN: path.join(binDir, "claude"),
+      EVALS_ANTHROPIC_API_KEY: "sk-ant-test",
+    };
+    const run = ["run", "--condition", "candidate", "--model", "m", "--out", out];
+    assert.equal(main([...run, "--cases", "tier-small-feature", "--trials", "2"], env), 0);
+    assert.match(text(), /Wrote 2 result\(s\).*\(2 invalid\)/);
+    assert.equal(main(["score", "--results", out]), 1, "a group with no valid trial fails");
+    assert.match(text(), /FAIL \(0\/0, 2 invalid\)/);
+
+    const [first] = readFileSync(out, "utf8").split("\n");
+    const valid = { ...JSON.parse(first ?? ""), response: "ok", invalid: undefined };
+    valid.checks = [{ type: "regex_must", pattern: "ok" }];
+    appendFileSync(out, `${JSON.stringify(valid)}\n`);
+    assert.equal(main(["score", "--results", out]), 0);
+    assert.match(text(), /PASS \(1\/1, 2 invalid\)[\s\S]*\(1 trial line\(s\) pooled\)/);
+  } finally {
+    rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test("scoreResults: an invalid trial is counted apart and left out of the pass rate", () => {
+  const trial = (extra: object) => ({
+    id: "c",
+    condition: "candidate",
+    mode: "text",
+    checks: [{ type: "regex_must", pattern: "ok" }],
+    response: "ok",
+    ...extra,
+  });
+  const invalid = trial({ response: "no", invalid: "timed out", lawSha256: "other" });
+  const mixed = scoreResults([trial({ lawSha256: "a" }), invalid, invalid]).groups[0];
+  assert.deepEqual(
+    [mixed?.pass, mixed?.passCount, mixed?.trials, mixed?.invalid, mixed?.mixedLaw],
+    [true, 1, 1, 2, false],
+  );
+  const none = scoreResults([invalid, invalid]);
+  assert.equal(none.groups[0]?.pass, false, "nothing valid to judge is not a pass");
+  assert.equal(none.candidateFailed, true);
 });
 
 test("runEvals: every line records the claude CLI version, read without a session", () => {
@@ -3123,6 +3266,7 @@ test("runEvals: the claude child's env is exactly the allowlist, its config dir,
         ...BASE_KEYS,
         ...GIT_KEYS,
         ...PRIVACY_KEYS,
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_CONFIG_DIR",
       ].sort(),
@@ -3771,6 +3915,7 @@ test(
         const calls = readCalls(line.configDir);
         assert.equal(calls.length, 1, `trial ${line.trial}'s session ran inside its jail`);
         assert.equal(calls[0].tools, "Skill,Read", "the text session keeps Skill and Read");
+        assert.equal(calls[0].maxOutputTokens, "8000", "the jail keeps the output cap");
         assert.equal(calls[0].disallowedTools, "Read(~/**)", "the CLI home deny stays");
         assert.equal(line.sandbox, true, "the line records the jail");
       }

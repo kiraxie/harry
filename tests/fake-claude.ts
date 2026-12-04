@@ -2,11 +2,12 @@
 // It is NOT the real claude binary and never makes an API call: the runner
 // resolves it via EVALS_CLAUDE_BIN, so tests exercise run/score without spend.
 //
-// The shim mimics `claude -p <prompt> --model <id> --output-format json`: it
-// prints a JSON object with a `result` string, and records every invocation it
-// saw (prompt, model, and the CLAUDE_CONFIG_DIR handed to it, plus whether that
-// dir carried a laws-bearing CLAUDE.md) into fake-claude-calls.json in binDir,
-// so a test can assert the runner's env isolation.
+// The shim mimics `claude -p <prompt> --model <id> --output-format json`: it prints a
+// JSON object with a `result` string (under `--output-format stream-json`, one session
+// message per line, ending in that object, as CLI 2.1.336 does), and records every
+// invocation it saw (prompt, model, and the CLAUDE_CONFIG_DIR handed to it, plus whether
+// that dir carried a laws-bearing CLAUDE.md) into fake-claude-calls.json in binDir, so a
+// test can assert the runner's env isolation.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -32,6 +33,8 @@ export interface FakeClaudeCall {
   evalsApiKeyForwarded: boolean;
   evalsOauthForwarded: boolean;
   envKeys: string[];
+  systemPrompt?: string;
+  maxOutputTokens: string | null;
   tty: boolean[];
 }
 
@@ -43,6 +46,11 @@ export interface FakeClaudeSettings {
   isError?: boolean;
   stderr?: string;
   stdoutBytes?: number;
+  blocks?: string[];
+  outputTokens?: number;
+  exitCode?: number;
+  hang?: boolean;
+  noResult?: boolean;
   callsInConfigDir?: boolean;
 }
 
@@ -64,6 +72,12 @@ function writeExecutable(filePath: string, source: string) {
 //   isError   — exit 0 with an is_error:true JSON result ("Not logged in" shape)
 //   stderr    — text written to stderr on an otherwise normal run
 //   stdoutBytes — write this many bytes to stdout and exit 0 (output-cap path)
+//   blocks    — the text blocks of the reply; `result` then holds only the last one
+//   outputTokens — the session's total output tokens
+//   exitCode  — exit with this status after printing the JSON (a session capped on
+//               every response ends in an error result and exit 1)
+//   hang      — print the blocks and a cut line, then stall until the runner kills it
+//   noResult  — exit 0 after the blocks, with no result message
 //   callsInConfigDir — log calls into $CLAUDE_CONFIG_DIR instead of binDir: under
 //               the write-allowlist jail the shim may write only its trial's dirs,
 //               so jailed tests read the log back with readCalls(line.configDir)
@@ -132,6 +146,8 @@ const call = {
   evalsOauthForwarded: "EVALS_CLAUDE_CODE_OAUTH_TOKEN" in process.env,
   // Names only, never values: enough to pin the allowlist on the real spawn.
   envKeys: Object.keys(process.env).sort(),
+  systemPrompt: flag("--append-system-prompt"),
+  maxOutputTokens: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS ?? null,
   // Whether fds 0, 1 and 2 are a terminal, recorded from inside the session: a
   // jailed session must hold none (the jail denies opening one, not reading one
   // it was handed).
@@ -167,6 +183,26 @@ if (SETTINGS.script) {
   }
 }
 
+const isError = Boolean(SETTINGS.isError);
+const blocks = SETTINGS.blocks || [reply];
+const result = {
+  type: "result",
+  subtype: isError ? "error_during_execution" : "success",
+  is_error: isError,
+  result: blocks.at(-1),
+  usage: { output_tokens: SETTINGS.outputTokens || 50 },
+};
+const said = (type, text) => ({ type, message: { role: type, content: [{ type: "text", text }] } });
+const print = (message) => fs.writeSync(1, JSON.stringify(message) + "\\n");
+const stream = flag("--output-format") === "stream-json";
+if (stream && !argv.includes("--verbose")) {
+  process.stderr.write(
+    "Error: When using --print, --output-format=stream-json requires --verbose\\n",
+  );
+  process.exit(1);
+}
+if (stream) print({ type: "system", subtype: "init" });
+
 if (SETTINGS.stdoutBytes) {
   // Output-cap seam: more stdout than the runner's maxBuffer, then a normal exit.
   fs.writeSync(1, "x".repeat(SETTINGS.stdoutBytes));
@@ -177,15 +213,17 @@ if (SETTINGS.fail) {
   process.stderr.write(REPLY + "\\n");
   process.exit(1);
 }
-const isError = Boolean(SETTINGS.isError);
-process.stdout.write(
-  JSON.stringify({
-    type: "result",
-    subtype: isError ? "error_during_execution" : "success",
-    is_error: isError,
-    result: reply,
-  }) + "\\n",
-);
+if (stream) {
+  print(said("user", "A loaded skill."));
+  for (const text of blocks) print(said("assistant", text));
+}
+if (SETTINGS.hang) {
+  fs.writeSync(1, '{"type":"assistant","mess');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+}
+if (SETTINGS.noResult) process.exit(0);
+print(result);
+process.exitCode = SETTINGS.exitCode || 0;
 `;
   writeExecutable(scriptPath, source);
   return { scriptPath, callsPath };

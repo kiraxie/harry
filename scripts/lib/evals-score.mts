@@ -28,6 +28,9 @@ const isResultLine = (r: EvalRecord): r is ResultLine =>
 
 export const isErrored = (r: { [field: string]: unknown }): boolean => typeof r.error === "string";
 
+export const isInvalid = (r: { [field: string]: unknown }): boolean =>
+  typeof r.invalid === "string";
+
 const isAgentic = (r: ResultLine): boolean => r.mode === "agentic";
 
 const judgedField = (r: ResultLine): string => (isAgentic(r) ? "checkOutcomes" : "checks");
@@ -51,7 +54,7 @@ const judgedText = (r: ResultLine): r is ResultLine & { checks: CheckInput[] } =
   !isAgentic(r) && elementProblems(r).length === 0;
 
 const fieldProblems = (r: ResultLine): string[] => [
-  ...(["law", "pluginSha256"] as const).flatMap((f) =>
+  ...(["law", "pluginSha256", "invalid"] as const).flatMap((f) =>
     r[f] === undefined || typeof r[f] === "string" ? [] : [`"${f}" must be a string when present`],
   ),
   ...(r.lawSha256 === undefined || r.lawSha256 === null || typeof r.lawSha256 === "string"
@@ -95,6 +98,7 @@ export interface ScoreGroup {
   trials: number;
   passCount: number;
   errors: number;
+  invalid: number;
   lawShas: string[];
   mixedLaw: boolean;
   pluginShas: string[];
@@ -175,6 +179,7 @@ export function scoreResults(lines: ResultLine[]): ScoreSummary {
         trials: 0,
         passCount: 0,
         errors: 0,
+        invalid: 0,
         // Every distinct law text this group's trials were taken under. More than
         // one means the group's verdict averages ACROSS law versions, which is the
         // one thing a law-effect measurement must never do silently: on 2026-07-30
@@ -190,6 +195,11 @@ export function scoreResults(lines: ResultLine[]): ScoreSummary {
         toolSetups: new Set(),
       };
       groupMap.set(key, g);
+    }
+    // Before the trial count and the hashes: an invalid trial measured no law text.
+    if (isInvalid(line)) {
+      g.invalid += 1;
+      continue;
     }
     g.trials += 1;
     if (t.pass) g.passCount += 1;
@@ -227,7 +237,7 @@ export function scoreResults(lines: ResultLine[]): ScoreSummary {
     groups,
     summary: {
       total: groups.length,
-      trials: lines.length,
+      trials: groups.reduce((n, g) => n + g.trials, 0),
       candidatePass: candidate.filter((g) => g.pass).length,
       candidateTotal: candidate.length,
       baselinePass: baseline.filter((g) => g.pass).length,

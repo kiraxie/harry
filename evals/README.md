@@ -51,6 +51,14 @@ gap is the point).
   mixed law texts. A failing graded plugin group fails `score` the way a candidate
   group does.
 
+A text session is told which tools it has, and is stopped at 8,000 output tokens per
+response and at 3 minutes: without a tool to call, a model can write tool calls as text
+and repeat them up to its 128K limit. A trial that still writes a tool call as text, runs
+to 8,000 output tokens in total or times out is recorded as `invalid` with its reason
+(see **Trials**); a timed-out one keeps the responses it had finished. A text case is
+judged on its whole reply. Agentic sessions have none of
+these limits.
+
 Text cases under baseline and candidate run with `--tools ""`, so no tool exists at
 all; `--allowedTools ""` alone would still leave Read. Every line records its tool
 flags as `toolSetup`, and `score` flags a group whose trials ran under different
@@ -166,7 +174,9 @@ condition) and gives the group **one** verdict by *strict majority*: it passes i
 **errored** trial (auth failure, a crashed session) counts as a *failing* trial —
 it stays in the denominator, and when a group has any, the tally spells it out,
 e.g. `FAIL (0/3, 3 error)`, so an all-errored group is legible as such rather than
-looking like three genuine non-compliances.
+looking like three genuine non-compliances. An **invalid** trial measured no answer, so
+it is left out of the denominator and only counted: `PASS (2/2, 1 invalid)`. A group with
+no valid trial fails.
 
 ```sh
 # Run each case three times; the majority verdict rides out one-off noise.

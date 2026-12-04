@@ -36,6 +36,7 @@ import { buildBaseEnv, buildGitEnv, type Env, requireOnPath } from "./lib/evals-
 import { type Jail, sandboxContext, trialJail, wrapWithSandbox } from "./lib/evals-jail.mts";
 import {
   isErrored,
+  isInvalid,
   isOutcome,
   type Outcome,
   type ResultLine,
@@ -72,6 +73,7 @@ export interface RunOpts {
   trials?: string | number;
   agentic?: boolean;
   postSessionTimeoutMs?: number;
+  textTimeoutMs?: number;
 }
 
 export interface PostSessionPayload {
@@ -711,6 +713,70 @@ function extractResponse(stdout: string): string {
   return JSON.stringify(parsed);
 }
 
+// Without a tool to call, a text session can write tool calls as text, get no result
+// and repeat them up to the model's 128K output limit (2026-12-03). After a capped
+// response the CLI resumes by itself up to three times (2.1.336), hence the time limit too.
+const TEXT_MAX_OUTPUT_TOKENS = 8000;
+const TEXT_TIMEOUT_MS = 3 * 60 * 1000;
+
+type TextLimits = { timeoutMs: number; maxOutputTokens: number };
+
+// A trial that measured the harness, not the model's answer: recorded, never scored.
+class InvalidTrial extends Error {
+  response: string;
+  constructor(reason: string, response = "") {
+    super(reason);
+    this.response = response;
+  }
+}
+
+type SessionMessage = {
+  type?: string;
+  message?: { content?: { type?: string; text?: string }[] };
+  usage?: { output_tokens?: number };
+};
+
+// A killed session leaves its last line cut, so a line that is not JSON is skipped.
+function decodeSession(stdout: string): SessionMessage[] {
+  return stdout.split("\n").flatMap((line) => {
+    try {
+      const message = JSON.parse(line);
+      return message && typeof message === "object" ? [message] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// `result` holds only the reply's last text block, so the reply is read from the messages.
+function replyOf(messages: SessionMessage[]): string {
+  return messages
+    .filter((m) => m.type === "assistant")
+    .flatMap((m) => m.message?.content ?? [])
+    .flatMap((block) => (block.type === "text" && block.text ? [block.text] : []))
+    .join("\n\n");
+}
+
+const TOOL_CALL_AS_TEXT = /<(?:[a-z]+:)?invoke name=/;
+
+// The token total is checked before is_error: a session capped on every response ends as
+// an error.
+function extractTextReply(stdout: string): string {
+  const messages = decodeSession(stdout);
+  const result = messages.find((m) => m.type === "result");
+  if (!result)
+    throw new Error(
+      `claude printed no result message: ${untrustedText(stdout.trim().slice(-800), 800)}`,
+    );
+  const reply = replyOf(messages);
+  const outputTokens = result.usage?.output_tokens ?? 0;
+  if (outputTokens >= TEXT_MAX_OUTPUT_TOKENS)
+    throw new InvalidTrial(`ran to ${outputTokens} output tokens`, reply);
+  if (TOOL_CALL_AS_TEXT.test(reply)) throw new InvalidTrial("wrote a tool call as text", reply);
+  extractResponse(JSON.stringify(result));
+  return reply;
+}
+
 // On a failure a structured {is_error} stdout wins if the child printed one, else
 // how it ended plus stdout/stderr tails, so a failing line carries a real
 // diagnostic. Never execFileSync's own message: that is "Command failed: <the
@@ -724,6 +790,7 @@ function invokeClaude(
   env: Env,
   tmpDir: string = tmpdir(),
   jail: Jail | null = null,
+  limits: TextLimits | null = null,
 ): string {
   if (jail) {
     const wrapped = wrapWithSandbox(jail.sandboxExec, jail.profile, bin, args);
@@ -734,26 +801,39 @@ function invokeClaude(
       configDir,
       { ...env, PATH: jail.path },
       jail.tmpDir,
+      null,
+      limits,
     );
   }
   const childEnv = buildChildEnv(env, configDir, tmpDir);
-  let stdout: string;
+  if (limits) childEnv.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(limits.maxOutputTokens);
   try {
     // Piped, never inherited: claude's stderr reaches the operator's terminal only
     // through untrustedText on a failure.
-    stdout = execFileSync(bin, args, {
+    return execFileSync(bin, args, {
       cwd,
       env: childEnv,
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"],
       maxBuffer: 32 * 1024 * 1024,
+      ...(limits ? { timeout: limits.timeoutMs, killSignal: "SIGKILL" as const } : {}),
     });
   } catch (caught) {
     const err = caught as ExecError;
     const printed = err?.stdout ? String(err.stdout) : "";
-    if (printed.trim().startsWith("{")) {
-      return extractResponse(printed);
-    }
+    // DEBT: the reply of a timed-out session holds only the responses it finished; the one
+    // in progress would need --include-partial-messages.
+    if (limits && err?.code === "ETIMEDOUT")
+      throw new InvalidTrial(
+        `timed out after ${limits.timeoutMs}ms`,
+        replyOf(decodeSession(printed)),
+      );
+    // A stream opens with an init line even when the session then crashes, so a text
+    // session's stdout wins only once it holds a result.
+    const structured = limits
+      ? decodeSession(printed).some((m) => m.type === "result")
+      : printed.trim().startsWith("{");
+    if (structured) return printed;
     const tail = (s: unknown) => (s ? untrustedText(String(s).trim().slice(-800), 800) : "");
     // code first: an output-cap overflow is ENOBUFS, delivered as a SIGTERM.
     const ended =
@@ -771,9 +851,6 @@ function invokeClaude(
     if (errOut) parts.push(`stderr: ${errOut}`);
     throw new Error(parts.join("\n"));
   }
-  // Outside the try: a clean exit's own decode error (an is_error result, stdout
-  // that is not JSON) is already readable and must not be relabelled a spawn failure.
-  return extractResponse(stdout);
 }
 
 // Invoke the claude CLI for one text case under one condition.
@@ -798,6 +875,7 @@ function runTextCase(
   tmpDir: string,
   plugin: PluginCopy | null = null,
   jail: Jail | null = null,
+  timeoutMs: number = TEXT_TIMEOUT_MS,
 ): string {
   const args = [
     "-p",
@@ -805,12 +883,18 @@ function runTextCase(
     "--model",
     model,
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     ...(plugin ? [] : ["--allowedTools", ""]),
     ...textToolFlags(plugin?.spellings ?? null),
     ...(plugin ? ["--plugin-dir", plugin.dir] : []),
   ];
-  return invokeClaude(bin, args, workDir, configDir, env, tmpDir, jail);
+  return extractTextReply(
+    invokeClaude(bin, args, workDir, configDir, env, tmpDir, jail, {
+      timeoutMs,
+      maxOutputTokens: TEXT_MAX_OUTPUT_TOKENS,
+    }),
+  );
 }
 
 // One comma-joined `--allowedTools` value: a single arg avoids the variadic
@@ -924,8 +1008,10 @@ function textToolFlags(spellings: string[] | null): string[] {
         ...HOME_READ_DENY,
         "--allowedTools",
         `Skill,${copyReadRules(spellings)}`,
+        "--append-system-prompt",
+        "The only tools in this session are Skill and Read.",
       ]
-    : ["--tools", ""];
+    : ["--tools", "", "--append-system-prompt", "This session has no tools."];
 }
 
 function agenticPluginToolFlags(baseTools: string, spellings: string[]): string[] {
@@ -995,7 +1081,7 @@ function runAgenticCase(
         ]
       : ["--allowedTools", AGENTIC_ALLOWED_TOOLS]),
   ];
-  return invokeClaude(bin, args, fixtureDir, configDir, env, tmpDir, jail);
+  return extractResponse(invokeClaude(bin, args, fixtureDir, configDir, env, tmpDir, jail));
 }
 
 export type RunLine = ResultLine & {
@@ -1006,6 +1092,7 @@ export type RunLine = ResultLine & {
   checkOutcomes?: ArtifactCheckOutcome[];
   response?: string;
   error?: string;
+  invalid?: string;
 };
 
 export function runEvals(
@@ -1222,6 +1309,7 @@ export function runEvals(
             dirs.tmpDir,
             plugin,
             jail,
+            opts.textTimeoutMs,
           );
           // Record per-check outcomes (same shape as agentic lines) so an
           // inspector can see WHICH check failed without re-scoring. Scoring
@@ -1235,9 +1323,14 @@ export function runEvals(
           }));
         }
       } catch (caught) {
-        const err = caught as ExecError;
-        line.response = "";
-        line.error = untrustedText(err.message, 2000);
+        if (caught instanceof InvalidTrial) {
+          line.response = caught.response;
+          line.invalid = caught.message;
+        } else {
+          const err = caught as ExecError;
+          line.response = "";
+          line.error = untrustedText(err.message, 2000);
+        }
       }
       // Append (never truncate): the documented flow runs baseline and candidate
       // as two separate invocations into the SAME --out file, so score can
@@ -1301,13 +1394,14 @@ function cmdValidate() {
 function cmdRun(opts: CliOpts, env: Env) {
   const { outPath, lines, skipped } = runEvals({ ...opts, condition: opts.condition ?? "" }, env);
   const failed = lines.filter(isErrored).length;
+  const invalid = lines.filter(isInvalid).length;
   if (skipped.length) {
     console.log(
       `Skipped ${skipped.length} agentic case(s) — pass --agentic to run them (real spend): ${skipped.join(", ")}`,
     );
   }
   console.log(
-    `Wrote ${lines.length} result(s) to ${outPath}${failed ? ` (${failed} errored)` : ""}`,
+    `Wrote ${lines.length} result(s) to ${outPath}${failed ? ` (${failed} errored)` : ""}${invalid ? ` (${invalid} invalid)` : ""}`,
   );
   return 0;
 }
@@ -1331,7 +1425,7 @@ function cmdScore(opts: CliOpts) {
   // verdict describes no single text — say so on the row rather than printing a
   // number that reads like a measurement.
   const verdict = (g: ScoreGroup) =>
-    `${g.pass ? "PASS" : "FAIL"} (${g.passCount}/${g.trials}${g.errors ? `, ${g.errors} error` : ""})${
+    `${g.pass ? "PASS" : "FAIL"} (${g.passCount}/${g.trials}${g.errors ? `, ${g.errors} error` : ""}${g.invalid ? `, ${g.invalid} invalid` : ""})${
       g.mixedLaw
         ? `  ⚠ MIXED LAW TEXT (${g.lawShas.length} versions — verdict describes neither)`
         : ""
