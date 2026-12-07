@@ -2428,6 +2428,23 @@ async function runSetup(options = {}) {
   console.log(lines2.join("\n"));
 }
 
+// src/commands/store.ts
+var import_node_fs19 = require("node:fs");
+var import_node_path21 = require("node:path");
+function runStore(cwd) {
+  const store = getStoreDir(cwd);
+  const index = (0, import_node_path21.join)(store, "INDEX.md");
+  const items = (0, import_node_path21.join)(store, "items");
+  const itemFiles = (0, import_node_fs19.existsSync)(items) ? (0, import_node_fs19.readdirSync)(items, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name).sort() : [];
+  console.log(
+    [
+      `store: ${store}${(0, import_node_fs19.existsSync)(store) ? "" : " (missing)"}`,
+      `index: ${(0, import_node_fs19.existsSync)(index) ? index : "missing"}`,
+      ...itemFiles.map((name) => `item: ${(0, import_node_path21.join)(items, name)}`)
+    ].join("\n")
+  );
+}
+
 // src/lib/args.ts
 var BOOLEAN_FLAGS = /* @__PURE__ */ new Set([
   "help",
@@ -2461,7 +2478,8 @@ var KNOWN_FLAGS = {
     "coverage-command",
     "max-workers",
     "max-mutants"
-  ])
+  ]),
+  store: /* @__PURE__ */ new Set()
 };
 function assertKnownFlags(command, flags) {
   const allowed = KNOWN_FLAGS[command];
@@ -2572,12 +2590,14 @@ function printUsage() {
       "  companion metrics --base <ref> --plan [--only <dir>] [--coverage-command <cmd>]",
       "                    [--max-workers <n>] [--max-mutants <n>]",
       "  companion metrics --audit --out <dir> [--run-tests]",
+      "  companion store",
       "",
       "Commands:",
       "  setup       Check Codex auth and availability",
       "  review      Review the branch or working tree via `codex exec`",
       "  ask         Ask a single prompt (read-only) and print the answer",
       "  metrics     Run the installed crapper, dryer and mutator; write a facts file",
+      "  store       Print the main checkout's .local path, its index and its item files",
       "",
       "metrics with --base (a unit's changed files):",
       "  mutator runs only the mutation sites on lines <base>...HEAD added or modified.",
@@ -2659,6 +2679,10 @@ async function main() {
         maxWorkers: flagPositiveInt(flags, "max-workers"),
         maxMutants: flagPositiveInt(flags, "max-mutants")
       });
+      break;
+    }
+    case "store": {
+      runStore(import_node_process.default.cwd());
       break;
     }
     case "help":

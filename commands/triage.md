@@ -2,7 +2,7 @@
 description: Consolidate the reviews you ran on one change into one deduplicated table — each finding ruled real or not, rated, given a disposition and a structural fix — with every ruling and fix second-checked by the referee.
 argument-hint: '[PR number] [review file...]'
 disable-model-invocation: true
-allowed-tools: Read, Glob, Grep, Agent, Bash(gh pr view:*), Bash(git rev-parse --path-format=absolute --git-common-dir)
+allowed-tools: Read, Glob, Grep, Agent, Bash(gh pr view:*), Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store)
 ---
 
 Consolidate several reviews of one change into one ruled table. `references/…` paths below
@@ -34,9 +34,11 @@ command, and a git write flag such as `--output=<file>` asks.
 The change is the one the reviews cover: a PR's diff, a range, or the working tree. Its
 scope is its item's `## Why / What` and acceptance criteria when `.local/INDEX.md`
 `## In flight` names an item for the change's branch — a PR's `headRefName`, else
-`git branch --show-current`. Resolve the store as the
+`git branch --show-current`. Before any look at `.local/`, open
+`references/doc-types.md` with the Read tool and resolve the store as the
 "A slash command reaches the store through file tools" bullet of
-`references/doc-types.md` **Naming & location** says.
+`references/doc-types.md` **Naming & location** says, with this store line:
+`node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store`.
 With no item, the scope is what the user stated the change is for, in this
 session or the PR's description. Unclear which change or which scope → ask before going
 on.

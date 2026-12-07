@@ -84,20 +84,14 @@ test("the main-checkout store rule has one home, and every first writer reads it
     );
 });
 
-test("every allowed-tools rule for the store lookup names the command doc-types runs", () => {
-  const rules = proseFiles.flatMap((rel) =>
-    [
-      ...(raw(rel).match(FRONTMATTER)?.[1] ?? "").matchAll(
-        /Bash\(([^()]*--git-common-dir[^()]*)\)/g,
-      ),
-    ].map((m) => ({ rel, command: m[1] ?? "" })),
+test("no command pre-approves the git store lookup the store line replaced", () => {
+  assert.deepEqual(
+    proseFiles.filter((rel) =>
+      (raw(rel).match(FRONTMATTER)?.[1] ?? "").includes("--git-common-dir"),
+    ),
+    [],
+    "a command pre-approves the git lookup again; the store is resolved by the companion's store line",
   );
-  assert.ok(rules.length > 0, "no command pre-approves the store lookup");
-  for (const { rel, command } of rules)
-    assert.ok(
-      raw(DOC_TYPES).includes(command),
-      `${rel}: Bash(${command}) is not what ${DOC_TYPES} runs`,
-    );
 });
 
 // A site's own block: its table row, or the paragraph it opens.
@@ -120,27 +114,38 @@ const labelledItem = (rel: string, heading: string, label: string): string => {
 };
 
 const FILE_TOOL_FORM = "A slash command reaches the store through file tools";
+// biome-ignore lint/suspicious/noTemplateCurlyInString: Claude Code expands it in a rule, not JS
+const STORE_LINE = 'node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store';
 
 test("the store's file-tool form has one home, and exactly the commands that pre-approve the lookup cite it", () => {
   const form = labelledItem(DOC_TYPES, "## Naming & location", FILE_TOOL_FORM);
   const own = [
     "as a Bash call of its own, with nothing else in that call",
-    "never through a shell command",
+    "never read or written through a shell command",
+    "a .local/ missing from the current directory says nothing",
   ];
-  for (const phrase of ["git rev-parse --path-format=absolute --git-common-dir", ...own])
+  for (const phrase of own)
     assert.ok(form.includes(phrase), `${DOC_TYPES} "${FILE_TOOL_FORM}" no longer says: ${phrase}`);
   for (const phrase of own)
     assert.deepEqual(restaters(phrase), [], `the file-tool form is restated outside doc-types`);
   const holders = proseFiles.filter((rel) =>
-    /Bash\([^()]*--git-common-dir[^()]*\)/.test(raw(rel).match(FRONTMATTER)?.[1] ?? ""),
+    (raw(rel).match(FRONTMATTER)?.[1] ?? "").includes(`Bash(${STORE_LINE})`),
   );
-  assert.ok(holders.length > 0, "no command pre-approves the store lookup");
+  assert.ok(holders.length > 0, "no command pre-approves the store line");
   assert.deepEqual(
     proseFiles.filter((rel) =>
       body(rel).includes(`"${FILE_TOOL_FORM}" bullet of ${DOC_TYPES} Naming & location`),
     ),
     holders,
-    "a command pre-approves the store lookup without citing the file-tool form, or cites it without the rule",
+    "a command pre-approves the store line without citing the file-tool form, or cites it without the rule",
+  );
+  const order = `with the Read tool and resolve the store as the "${FILE_TOOL_FORM}" bullet of ${DOC_TYPES} Naming & location says`;
+  assert.deepEqual(
+    holders.filter(
+      (rel) => !body(rel).includes(order) || !/before any look at \.local\//i.test(body(rel)),
+    ),
+    [],
+    "a command cites the file-tool form without saying to read it and resolve the store before any look at .local/",
   );
 });
 

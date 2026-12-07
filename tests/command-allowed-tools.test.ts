@@ -181,14 +181,12 @@ test("no shipped file but a command writes a node command line on the plugin roo
   }
 });
 
-const STORE_LOOKUP = "git rev-parse --path-format=absolute --git-common-dir";
-
 test("every Bash rule with no wildcard is a command line its file's body runs as written", () => {
   for (const file of preApprovers()) {
     const body = readFileSync(path.join(repoRoot, file), "utf-8")
       .replace(/^---\n[\s\S]*?\n---\n/, "")
       .replace(/\s+/g, " ");
-    for (const rule of bashRules(file).filter((r) => !r.includes("*") && r !== STORE_LOOKUP)) {
+    for (const rule of bashRules(file).filter((r) => !r.includes("*"))) {
       assert.ok(
         body.includes(`\`${rule}\``),
         `${file}: no code span in the body is Bash(${rule}); an exact rule matches that command line only`,

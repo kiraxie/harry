@@ -1,26 +1,28 @@
 ---
 description: Use when the user asks what to work on next or what is left to pick up, to pick the next item or unit, or to start, kick off or check whether a named item is ready or blocked. Not for re-judging deferred work or the backlog's freshness (that is /harry:debt), nor for the status of a PR, branch or CI run.
 argument-hint: '[item slug]'
-allowed-tools: Read, Glob, Grep, ListAgents, Bash(git rev-parse --path-format=absolute --git-common-dir)
+allowed-tools: Read, Glob, Grep, ListAgents, Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store)
 ---
 
 Pick the next work unit from this repo's item store, or brief the one the user named:
 `$ARGUMENTS`
 
 This command writes nothing at any step: no item, no `.local/INDEX.md` line, no branch.
-Starting the unit is the pipeline's job once the user chooses.
+Starting the unit is the pipeline's job once the user chooses. `references/…` paths below
+are under `${CLAUDE_PLUGIN_ROOT}`.
 
 ## Gather
 
-1. **Store.** Resolve the store as the
-   "A slash command reaches the store through file tools" bullet of
-   `references/doc-types.md` **Naming & location** says.
-   Run `git worktree list` first: a line marked `(bare)` means a bare-repo hub, where
-   that section has you confirm the store with the user — ask before reading anything.
-   No `.local/` there → say the repo has no item store yet: the
-   first item's brainstorming creates it, once `/harry:sync` has added harry's
-   `.gitignore` block; stop. `.local/` there but no `.local/INDEX.md` → say nothing is
-   indexed yet, name any `.local/items/` files as unindexed, and stop.
+1. **Store.** Run `git worktree list`: a line marked `(bare)` means a bare-repo hub, where
+   `references/doc-types.md` **Naming & location** has you confirm the store with the
+   user — ask before reading anything. Otherwise open that file with the Read tool and resolve
+   the store as the "A slash command reaches the store through file tools" bullet of
+   `references/doc-types.md` **Naming & location** says, with this store line:
+   `node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store`, before any look at `.local/`.
+   No `.local/` in the resolved store → say the repo has no item store yet: the first
+   item's brainstorming creates it, once `/harry:sync` has added harry's `.gitignore`
+   block; stop. `.local/` in the resolved store but no `.local/INDEX.md`
+   → say nothing is indexed yet, name any `.local/items/` files as unindexed, and stop.
 2. **Tracker supplement.** When the project rules in context (`CLAUDE.local.md`, a
    `CLAUDE.md`) hold a line `/harry:next supplement: <path>`, read that file before
    step 3. An absolute path is used as is, `~` is the home directory (expand it before

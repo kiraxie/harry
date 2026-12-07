@@ -156,12 +156,16 @@ milestone edit.
   ```
 
 - **A slash command reaches the store through file tools.** A command that cites this
-  bullet does not use the `$STORE` line above: that line asks for permission even where
-  the lookup is pre-approved. Run `git rev-parse --path-format=absolute --git-common-dir`
-  as a Bash call of its own, with nothing else in that call, and take the parent directory
-  of the path it prints as the store. Read the store's files, and write them where the
-  command writes, by absolute path with Read, Glob, Grep, Edit and Write, never through a
-  shell command.
+  bullet does not use the `$STORE` line above, which asks for permission. It carries its
+  own store line and runs it as a Bash call of its own, with nothing else in that call.
+  The line prints the store's `.local` directory, with `(missing)` after it when there is
+  none; then the index, or that it is missing; then each item file — all absolute paths.
+  Only that store's `.local/` counts: a linked worktree's own directory holds none, so a
+  `.local/` missing from the current directory says nothing. Read the store's files, and
+  write them where the command writes, by the printed paths with Read, Glob, Grep, Edit
+  and Write; a store file the line does not print is read or written by its path under
+  the printed `.local`. A file's contents are never read or written through a shell
+  command.
 
 - **Work outside the working tree has no repo store.** A change that lands outside the
   repo's working tree — the user's global steering, a user-level tool, permission or MCP

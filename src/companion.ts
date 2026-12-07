@@ -5,6 +5,7 @@ import { runAsk } from "./commands/ask.ts";
 import { runMetrics } from "./commands/metrics.ts";
 import { runReview } from "./commands/review.ts";
 import { runSetup } from "./commands/setup.ts";
+import { runStore } from "./commands/store.ts";
 import {
   assertKnownFlags,
   extractTask,
@@ -38,12 +39,14 @@ function printUsage(): void {
       "  companion metrics --base <ref> --plan [--only <dir>] [--coverage-command <cmd>]",
       "                    [--max-workers <n>] [--max-mutants <n>]",
       "  companion metrics --audit --out <dir> [--run-tests]",
+      "  companion store",
       "",
       "Commands:",
       "  setup       Check Codex auth and availability",
       "  review      Review the branch or working tree via `codex exec`",
       "  ask         Ask a single prompt (read-only) and print the answer",
       "  metrics     Run the installed crapper, dryer and mutator; write a facts file",
+      "  store       Print the main checkout's .local path, its index and its item files",
       "",
       "metrics with --base (a unit's changed files):",
       "  mutator runs only the mutation sites on lines <base>...HEAD added or modified.",
@@ -136,6 +139,11 @@ async function main(): Promise<void> {
         maxWorkers: flagPositiveInt(flags, "max-workers"),
         maxMutants: flagPositiveInt(flags, "max-mutants"),
       });
+      break;
+    }
+
+    case "store": {
+      runStore(process.cwd());
       break;
     }
 
