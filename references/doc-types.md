@@ -146,14 +146,22 @@ milestone edit.
   no main checkout — the formula lands beside the bare dir; confirm a store
   location with the user there.) Never create a `.local/` inside a worktree;
   if one exists there, it is a stray — merge its content back, then delete it (confirm the deletion with the user first).
-  Resolve it inside the same command that uses it, as `$STORE`, and use it
-  only double-quoted, `"$STORE/…"`; never paste the resolved path into a shell
+  In a shell command, resolve it inside the same command that uses it, as `$STORE`, and
+  use it only double-quoted, `"$STORE/…"`; never paste the resolved path into a shell
   command as text, since a path may hold `'` or a space (an `@<path>` argument
   handed to a slash command is outside this rule):
 
   ```bash
   STORE="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
   ```
+
+- **A slash command reaches the store through file tools.** A command that cites this
+  bullet does not use the `$STORE` line above: that line asks for permission even where
+  the lookup is pre-approved. Run `git rev-parse --path-format=absolute --git-common-dir`
+  as a Bash call of its own, with nothing else in that call, and take the parent directory
+  of the path it prints as the store. Read the store's files, and write them where the
+  command writes, by absolute path with Read, Glob, Grep, Edit and Write, never through a
+  shell command.
 
 - **Work outside the working tree has no repo store.** A change that lands outside the
   repo's working tree — the user's global steering, a user-level tool, permission or MCP

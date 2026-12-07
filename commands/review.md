@@ -1,7 +1,7 @@
 ---
 description: Run a read-only code review through the Codex CLI — reviews the working tree, a branch against its default, or a diff against --base.
 argument-hint: '[--base <ref>] [--reasoning <low|medium|high|xhigh>] [--context <text|@file|@->] [--spec <text|@file|@->] [--architecture] [--rereview <text|@file|@->] [--fix-check <text|@file|@->] [focus...]'
-allowed-tools: Read, Bash(git status:*), Bash(git diff:*), Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" review:*)
+allowed-tools: Read, Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" review:*)
 ---
 
 Run a code review through the harry runtime.
@@ -104,6 +104,9 @@ ask the user:
 - With `--base <ref>`: `git diff --shortstat <ref>...HEAD`.
 - Without `--base`: `git status --short --untracked-files=all` plus
   `git diff --shortstat HEAD`.
+
+`allowed-tools` pre-approves no git rule: these plain git reads run without a prompt as
+Claude Code's own read-only commands, and a git write flag such as `--output=<file>` asks.
 
 1–2 files → run in the foreground. Everything else, and anything the size
 estimate leaves unclear, runs with the harness's background mode

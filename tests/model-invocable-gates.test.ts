@@ -138,31 +138,6 @@ for (const name of ["retro", "leftovers", "triage", "recap"]) {
   });
 }
 
-test("commands/leftovers.md pre-approves only read-only git", () => {
-  const doc = readFileSync(path.join(repoRoot, "commands/leftovers.md"), "utf-8");
-  const allowed = doc.match(/^allowed-tools: (.+)$/m)?.[1] ?? "";
-  assert.equal(
-    allowed,
-    "Read, Glob, Grep, Edit, Write, Bash(git status:*), Bash(git log:*), Bash(git diff:*), " +
-      "Bash(git worktree list:*), Bash(git rev-parse:*), Bash(git branch --show-current:*), " +
-      "Bash(git merge-base:*), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), " +
-      "Bash(git ls-files:*)",
-    "a git prefix such as `git -C` or `git symbolic-ref` pre-approves commands that change state",
-  );
-});
-
-test("commands/triage.md pre-approves no write-capable gh prefix", () => {
-  const doc = readFileSync(path.join(repoRoot, "commands/triage.md"), "utf-8");
-  const allowed = doc.match(/^allowed-tools: (.+)$/m)?.[1] ?? "";
-  assert.equal(
-    allowed,
-    "Read, Glob, Grep, Agent, Bash(git status:*), Bash(git diff:*), Bash(git log:*), " +
-      "Bash(git show:*), Bash(git rev-parse:*), Bash(git branch --show-current:*), " +
-      "Bash(gh pr view:*)",
-    "a prefix such as `gh api` pre-approves writes through the same command",
-  );
-});
-
 test("GATE_SCAN_EXEMPTIONS: every entry's path exists and every name it lists is actually blocked", () => {
   // A stale entry is the same disease in reverse: an exemption whose command is no longer
   // blocked (or whose file was renamed/removed) silently keeps a file out of the scan for no

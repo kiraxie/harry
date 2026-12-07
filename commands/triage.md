@@ -2,7 +2,7 @@
 description: Consolidate the reviews you ran on one change into one deduplicated table — each finding ruled real or not, rated, given a disposition and a structural fix — with every ruling and fix second-checked by the referee.
 argument-hint: '[PR number] [review file...]'
 disable-model-invocation: true
-allowed-tools: Read, Glob, Grep, Agent, Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git show:*), Bash(git rev-parse:*), Bash(git branch --show-current:*), Bash(gh pr view:*)
+allowed-tools: Read, Glob, Grep, Agent, Bash(gh pr view:*), Bash(git rev-parse --path-format=absolute --git-common-dir)
 ---
 
 Consolidate several reviews of one change into one ruled table. `references/…` paths below
@@ -27,18 +27,19 @@ commits, or the files), ask the user to check out the PR head, and stop before r
 any code.
 
 The `gh api` call is left out of `allowed-tools` on purpose: its prefix would pre-approve
-writes through the same command, so it asks once. The git prefixes it does pre-approve
-also accept `--output=<file>`, a write: git runs here only to read, never with that flag,
-so this command is read-only by instruction, as `/harry:review` is.
+writes through the same command, so it asks once. No git rule with a wildcard is
+pre-approved either: a plain git read runs without a prompt as Claude Code's own read-only
+command, and a git write flag such as `--output=<file>` asks.
 
 The change is the one the reviews cover: a PR's diff, a range, or the working tree. Its
 scope is its item's `## Why / What` and acceptance criteria when `.local/INDEX.md`
 `## In flight` names an item for the change's branch — a PR's `headRefName`, else
-`git branch --show-current`. Resolve the store by the formula in `references/doc-types.md`
-**Naming & location**, running its `git rev-parse` part on its own and deriving the store
-from that output. With no item, the scope is what the user stated the change is for, in
-this session or the PR's description. Unclear which change or which scope → ask before
-going on.
+`git branch --show-current`. Resolve the store as the
+"A slash command reaches the store through file tools" bullet of
+`references/doc-types.md` **Naming & location** says.
+With no item, the scope is what the user stated the change is for, in this
+session or the PR's description. Unclear which change or which scope → ask before going
+on.
 
 The rulings already made on the change are read with its scope: with an item, the
 **leave as is** and user-ruling lines of its `## Progress` and the ruled-backlog lines of

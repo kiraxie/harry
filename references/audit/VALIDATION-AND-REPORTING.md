@@ -71,7 +71,7 @@ For every finding that survived Round 3, write a structured object to `<output-d
 
 1. Read `report-schema.json`. `additionalProperties: false` is enforced — extra fields fail validation.
 2. The schema has two verdicts via `oneOf`: `confirmed` (full finding) and `rejected` (investigated and dropped — keep these so a later run doesn't re-derive them). Populate every required field. If you can't fill `evidence` with real `file:line` verified against source, the finding isn't ready — verify or reject it.
-3. Run `node <skill-dir>/validate-findings.cjs <output-dir>/findings.json`. It checks the schema keywords and the semantic rules its header comment lists. This is a **structural** check only — it confirms the JSON is well-formed, not that findings are correct (that's Round 5). Fix failures before proceeding.
+3. Run the validator on `<output-dir>/findings.json`, by the command line the "Findings validator" bullet of `commands/audit.md` **Plugin scripts** gives. It checks the schema keywords and the semantic rules its header comment lists. This is a **structural** check only — it confirms the JSON is well-formed, not that findings are correct (that's Round 5). Fix failures before proceeding.
 
 ---
 
@@ -109,7 +109,7 @@ Return one of:
 
 Apply results:
 - **VERIFIED** → no change.
-- **CORRECTED** → fix the field in `findings.json`, re-run `validate-findings.cjs`.
+- **CORRECTED** → fix the field in `findings.json`, then run the validator again by the command line the "Findings validator" bullet of `commands/audit.md` **Plugin scripts** gives.
 - **REJECTED** → flip `verdict` to `rejected` with the reason, or remove it.
 
 ---

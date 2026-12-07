@@ -1,7 +1,7 @@
 ---
 description: List what this session left undone — leftovers with no outcome and the git state it leaves behind — before you close it.
 disable-model-invocation: true
-allowed-tools: Read, Glob, Grep, Edit, Write, Bash(git status:*), Bash(git log:*), Bash(git diff:*), Bash(git worktree list:*), Bash(git rev-parse:*), Bash(git branch --show-current:*), Bash(git merge-base:*), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Bash(git ls-files:*)
+allowed-tools: Read, Glob, Grep, Edit, Write, Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Bash(git rev-parse --path-format=absolute --git-common-dir), Bash(git log --oneline HEAD --not --remotes)
 ---
 
 List what this session left undone, at any point, so nothing is lost when it closes.
@@ -10,12 +10,15 @@ rulings the user gives on the leftovers; git is read, never changed.
 
 ## 1. The unit
 
-Resolve the store by the formula in `references/doc-types.md` **Naming & location**. The
-unit's item is the one its `.local/INDEX.md` `## In flight` line names for the current
-branch (`git branch --show-current`); no line, several, or no `.local/` → ask the user
-which item, if any, before reading on. The base is where the branch left the default
-branch: `git merge-base HEAD <default>`, the default read from
-`git symbolic-ref --short refs/remotes/origin/HEAD`; with no remote default, ask.
+Resolve the store as the "A slash command reaches the store through file tools" bullet of
+`references/doc-types.md` **Naming & location** says.
+The unit's item is the one its `.local/INDEX.md` `## In flight` line names
+for the current branch (`git branch --show-current`); no line, several, or no `.local/` →
+ask the user which item, if any, before reading on. The base is where the branch left the
+default branch: `git merge-base HEAD <default>`, the default read from
+`git symbolic-ref --short refs/remotes/origin/HEAD`; with no remote default, ask. Each git
+read is a Bash call of its own, the base pasted in from the earlier output, never chained
+or wrapped in `$(…)`.
 
 ## 2. Leftovers
 
@@ -34,8 +37,10 @@ is of them, and the reply names that gap.
 Read, in the current checkout:
 
 - **Uncommitted changes** — `git status --porcelain`.
-- **Unpushed commits** — `git log --oneline <base>..HEAD --not --remotes`: the branch's
-  commits no remote-tracking ref holds.
+- **Unpushed commits** — the branch's commits no remote-tracking ref holds:
+  `git log --oneline HEAD --not --remotes`, run exactly as written, since only that form is
+  pre-approved: any change to it asks for permission. In a repo with no remote it prints
+  the whole history: say that nothing is pushed instead of listing it.
 - **Other worktrees** — `git worktree list --porcelain`, every entry but the current
   checkout, each with its branch and whether `git -C <path> status --porcelain` prints
   anything; an entry marked `prunable` has no directory left, so it is named as such and

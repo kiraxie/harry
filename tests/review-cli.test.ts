@@ -1541,8 +1541,8 @@ test("F3: commands/review.md pre-approves only the review invocation, and every 
   const invocation = `node "\${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" review`;
   assert.equal(
     allowed,
-    `Read, Bash(git status:*), Bash(git diff:*), Bash(${invocation}:*)`,
-    "allowed-tools must name exactly the review invocation plus read-only git and Read",
+    `Read, Bash(${invocation}:*)`,
+    "allowed-tools must name exactly the review invocation and Read",
   );
   const commands = doc.split("\n").filter((l) => /^\s*(?:command: `)?node /.test(l));
   assert.ok(commands.length >= 2, "expected the foreground and background command lines");

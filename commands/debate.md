@@ -1,7 +1,7 @@
 ---
 description: Three frontier models (opus, gpt via Codex, gemini-4-argon) reason independently, debate their disagreements over two fixed rounds, then Claude synthesizes a neutral verdict.
 argument-hint: '"<topic>" [--context <text|@file|@->]'
-allowed-tools: Read, Agent, Bash(node:*), Bash(agy:*), Bash(mktemp -d -t harry-prompt.XXXXXX), AskUserQuestion
+allowed-tools: Read, Agent, Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask:*), Bash(agy:*), Bash(mktemp -d -t harry-prompt.XXXXXX), AskUserQuestion
 ---
 
 # Three-Model Debate

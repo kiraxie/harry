@@ -19,8 +19,10 @@ const raw = (rel: string): string => readFileSync(path.join(repoRoot, rel), "utf
 const plain = (rel: string): string => flatten(raw(rel));
 const proseFiles = MARKDOWN_CORPUS;
 const DOC_TYPES = "references/doc-types.md";
+const FRONTMATTER = /^---\n([\s\S]*?)\n---\n/;
+const body = (rel: string): string => flatten(raw(rel).replace(FRONTMATTER, ""));
 const restaters = (phrase: string): string[] =>
-  proseFiles.filter((rel) => rel !== DOC_TYPES && plain(rel).includes(phrase));
+  proseFiles.filter((rel) => rel !== DOC_TYPES && body(rel).includes(phrase));
 
 test("Engineering judgment keeps its bullets, in order", () => {
   const judgmentRaw = headingSection(
@@ -82,6 +84,22 @@ test("the main-checkout store rule has one home, and every first writer reads it
     );
 });
 
+test("every allowed-tools rule for the store lookup names the command doc-types runs", () => {
+  const rules = proseFiles.flatMap((rel) =>
+    [
+      ...(raw(rel).match(FRONTMATTER)?.[1] ?? "").matchAll(
+        /Bash\(([^()]*--git-common-dir[^()]*)\)/g,
+      ),
+    ].map((m) => ({ rel, command: m[1] ?? "" })),
+  );
+  assert.ok(rules.length > 0, "no command pre-approves the store lookup");
+  for (const { rel, command } of rules)
+    assert.ok(
+      raw(DOC_TYPES).includes(command),
+      `${rel}: Bash(${command}) is not what ${DOC_TYPES} runs`,
+    );
+});
+
 // A site's own block: its table row, or the paragraph it opens.
 const site = (rel: string, heading: string, start: RegExp): string => {
   const lines = headingSection(raw(rel), rel, heading).split("\n");
@@ -100,6 +118,31 @@ const labelledItem = (rel: string, heading: string, label: string): string => {
   assert.ok(found, `${rel} ${heading} lost the item ${label}`);
   return flatten(found.body);
 };
+
+const FILE_TOOL_FORM = "A slash command reaches the store through file tools";
+
+test("the store's file-tool form has one home, and exactly the commands that pre-approve the lookup cite it", () => {
+  const form = labelledItem(DOC_TYPES, "## Naming & location", FILE_TOOL_FORM);
+  const own = [
+    "as a Bash call of its own, with nothing else in that call",
+    "never through a shell command",
+  ];
+  for (const phrase of ["git rev-parse --path-format=absolute --git-common-dir", ...own])
+    assert.ok(form.includes(phrase), `${DOC_TYPES} "${FILE_TOOL_FORM}" no longer says: ${phrase}`);
+  for (const phrase of own)
+    assert.deepEqual(restaters(phrase), [], `the file-tool form is restated outside doc-types`);
+  const holders = proseFiles.filter((rel) =>
+    /Bash\([^()]*--git-common-dir[^()]*\)/.test(raw(rel).match(FRONTMATTER)?.[1] ?? ""),
+  );
+  assert.ok(holders.length > 0, "no command pre-approves the store lookup");
+  assert.deepEqual(
+    proseFiles.filter((rel) =>
+      body(rel).includes(`"${FILE_TOOL_FORM}" bullet of ${DOC_TYPES} Naming & location`),
+    ),
+    holders,
+    "a command pre-approves the store lookup without citing the file-tool form, or cites it without the rule",
+  );
+});
 
 test("the item's shape has one home, and every site that shapes an item cites it", () => {
   assert.deepEqual(

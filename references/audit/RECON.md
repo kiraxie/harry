@@ -15,11 +15,8 @@ Tools are pulled on-demand (npx / go run / uvx) so the audit **adds nothing to t
 
 ### harry's metrics adapter
 
-Run it first, from the target's repo root:
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" metrics --audit --out <output dir>/substrate/metrics
-```
+Run it first, from the target's repo root, by the command line the "Metrics adapter"
+bullet of `commands/audit.md` **Plugin scripts** gives.
 
 Add `--run-tests` only when the Setup's **Run tests** is on, and then run the command with `run_in_background: true` and wait for it before launching the adapters below: it runs the whole test suite in the checkout, can pass the 10-minute foreground Bash timeout, whose kill skips its cleanup, and no other adapter may touch the checkout while it runs. It runs whichever of crapper, dryer and mutator are installed (`/harry:sync --tools` installs them; a tool not installed is a line in its output, not an error) and writes `metrics.md`, `dry.edn` and `crap.edn` there:
 

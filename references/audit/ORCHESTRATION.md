@@ -1,7 +1,8 @@
 # Audit orchestration
 
 The `/audit` orchestration definitions. `commands/audit.md` keeps only its shell
-(frontmatter, title, the invocation surface) and points here for everything below.
+(frontmatter, title, the invocation surface, the command lines of the two plugin
+scripts) and points here for everything below.
 
 The per-round methodology is *not* here — it lives in the sibling files under
 `${CLAUDE_PLUGIN_ROOT}/references/audit/` (`RECON.md`, `DEEP-DIVE.md`,

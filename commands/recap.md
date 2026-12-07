@@ -1,7 +1,7 @@
 ---
 description: Recap what the current unit built or fixed and where its work stands — after a break, in the same session or a new one.
 disable-model-invocation: true
-allowed-tools: Read, Glob, Grep, Bash(git status:*), Bash(git log:*), Bash(git rev-parse:*), Bash(git branch --show-current:*), Bash(git merge-base:*), Bash(git symbolic-ref --short refs/remotes/origin/HEAD)
+allowed-tools: Read, Glob, Grep, Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Bash(git rev-parse --path-format=absolute --git-common-dir)
 ---
 
 Tell the user, in one reply, what the current unit built or fixed and where its work stands.
@@ -15,16 +15,19 @@ undone work is the leftovers command (`commands/leftovers.md`); this one only re
   the summary is all there is of them: name that stretch as summary-only and recap only
   what the summary states. With no earlier turns in context (a new session), say there is
   no conversation to read and recap from the item and git alone.
-- **Item.** Resolve the store by the formula in `references/doc-types.md`
-  **Naming & location**, running its `git rev-parse` part on its own and deriving the
-  store from that output as the rule says. The item is the one its `.local/INDEX.md`
-  `## In flight` line names for the current branch (`git branch --show-current`); no
-  line, several, or no `.local/` → ask the user which item, if any, before reading on.
-  Read its `### Acceptance criteria` and `## Progress`.
+- **Item.** Resolve the store as the
+  "A slash command reaches the store through file tools" bullet of
+  `references/doc-types.md` **Naming & location** says.
+  The item is the one its `.local/INDEX.md` `## In flight` line names for
+  the current branch (`git branch --show-current`); no line, several, or no `.local/` →
+  ask the user which item, if any, before reading on. Read its `### Acceptance criteria`
+  and `## Progress`.
 - **Git.** The base is where the branch left the default branch:
   `git merge-base HEAD <default>`, the default read from
   `git symbolic-ref --short refs/remotes/origin/HEAD`; with no remote default, ask. Read
-  `git log --oneline <base>..HEAD` and `git status --porcelain`.
+  `git log --oneline <base>..HEAD` and `git status --porcelain`. Each git read is a Bash
+  call of its own, the base pasted in from the earlier output, never chained or wrapped in
+  `$(…)`.
 
 ## 2. Reply
 

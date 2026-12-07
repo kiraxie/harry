@@ -1,7 +1,7 @@
 ---
 description: Look back on the current session for what in the agent's environment slowed or misled it, and propose ranked fixes; the ones you keep become backlog items.
 disable-model-invocation: true
-allowed-tools: Read, Glob, Grep, Write, Edit, Bash(git ls-files:*), Bash(git rev-parse:*)
+allowed-tools: Read, Glob, Grep, Write, Edit, Bash(git rev-parse --path-format=absolute --git-common-dir)
 ---
 
 A retrospective on the current session. The target is the agent's **environment** — what
@@ -72,16 +72,18 @@ step 2 left to finishing's lessons offer, as left there — it takes no keep-or-
 and nothing is filed for it. No candidate: say once that the review ran and found none,
 and name the unread sources and any such lesson the same way.
 
-Before naming targets, resolve the store by the formula in `references/doc-types.md`
-**Naming & location** and read its `.local/items/`; no `.local/` there means every
-target is a new item. A candidate already held, by the "Already recorded" bullet of
-`references/doc-types.md` **Lifecycle rules**, is listed as "already recorded in
-`<slug>`" and takes no ruling. A candidate whose change lands outside the repo's working
-tree, by the "Work outside the working tree has no repo store" bullet of
-`references/doc-types.md` **Naming & location**, has the target "yours to apply". For
-each other line, name its target by the "Similar backlog items" bullet of
-`references/doc-types.md` **Lifecycle rules** — "merge into `<slug>`" or "new item
-`<slug>`" — then ask the user to keep or drop each.
+Before naming targets, resolve the store as the
+"A slash command reaches the store through file tools" bullet of
+`references/doc-types.md` **Naming & location** says.
+Read its `.local/items/`; no `.local/` there means
+every target is a new item. A candidate already held, by the "Already recorded" bullet of
+`references/doc-types.md` **Lifecycle rules**, is listed as "already recorded in `<slug>`"
+and takes no ruling. A candidate whose change lands outside the repo's working tree, by
+the "Work outside the working tree has no repo store" bullet of `references/doc-types.md`
+**Naming & location**, has the target "yours to apply". For each other line, name its
+target by the "Similar backlog items" bullet of `references/doc-types.md`
+**Lifecycle rules** — "merge into `<slug>`" or "new item `<slug>`" — then ask the user to
+keep or drop each.
 
 ## 5. File what is kept
 
