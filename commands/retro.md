@@ -11,6 +11,10 @@ own those (`skills/finishing/SKILL.md` **Execute the choice**). The output is pr
 nothing changes until the user keeps one. `references/…` paths below are under
 `${CLAUDE_PLUGIN_ROOT}`.
 
+Step 4's store line runs before any look at `.local/`, the current directory's included.
+That binds every earlier step, step 2's read of what the repo already runs too; where
+step 4 leaves the store unresolved, nothing looks at `.local/` at all.
+
 ## 1. Source
 
 The source is this session's conversation as it sits in context. Session-log files on
@@ -64,28 +68,34 @@ lesson is finishing's lessons offer's, not this list's.
 
 ## 4. Present
 
-One numbered list, high first, each line: severity, category, evidence, and the proposed
-change in one sentence — what file or tool changes, and how. Quote tool output only with
-secrets masked (HARRY.md **Secrets**). Below the list, name each source you could not
-read: compacted turns, a steering file that would not open; then each judgement lesson
-step 2 left to finishing's lessons offer, as left there — it takes no keep-or-drop ruling
-and nothing is filed for it. No candidate: say once that the review ran and found none,
-and name the unread sources and any such lesson the same way.
+No candidate: say once that the review ran and found none, add the closing note below, and
+stop there: the store is not resolved.
 
-Before naming targets, and before any look at `.local/`, open `references/doc-types.md`
-with the Read tool and resolve the store as the
+With a candidate, the store is resolved before the list is printed, since every line of
+the list carries its target. Open `references/doc-types.md` with the Read tool and
+resolve the store as the
 "A slash command reaches the store through file tools" bullet of
 `references/doc-types.md` **Naming & location** says, with this store line:
 `node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store`.
 Read the resolved store's `.local/items/`; no `.local/` in the resolved store means
-every target is a new item. A candidate already held, by the "Already recorded" bullet of
-`references/doc-types.md` **Lifecycle rules**, is listed as "already recorded in `<slug>`"
-and takes no ruling. A candidate whose change lands outside the repo's working tree, by
-the "Work outside the working tree has no repo store" bullet of `references/doc-types.md`
-**Naming & location**, has the target "yours to apply". For each other line, name its
-target by the "Similar backlog items" bullet of `references/doc-types.md`
-**Lifecycle rules** — "merge into `<slug>`" or "new item `<slug>`" — then ask the user to
-keep or drop each.
+every target is a new item.
+
+Then, in one reply: one numbered list, high first, each line: severity, category,
+evidence, the proposed change in one sentence — what file or tool changes, and how — and
+its target. A candidate already held, by the "Already recorded" bullet of
+`references/doc-types.md` **Lifecycle rules**, has the target "already recorded in
+`<slug>`" and takes no ruling. A candidate whose change lands outside the repo's working
+tree, by the "Work outside the working tree has no repo store" bullet of
+`references/doc-types.md` **Naming & location**, has the target "yours to apply". Every
+other line's target is named by the "Similar backlog items" bullet of
+`references/doc-types.md` **Lifecycle rules** — "merge into `<slug>`" or "new item
+`<slug>`". Quote tool output only with secrets masked (HARRY.md **Secrets**). Below the
+list, add the closing note, then end the reply by asking the user to keep or drop each
+line that takes a ruling.
+
+The closing note names each source you could not read: compacted turns, a steering file
+that would not open; then each judgement lesson step 2 left to finishing's lessons offer,
+as left there — it takes no keep-or-drop ruling and nothing is filed for it.
 
 ## 5. File what is kept
 

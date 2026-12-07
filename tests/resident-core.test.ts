@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { labelledItems } from "./citations.ts";
 import { MARKDOWN_CORPUS } from "./prose-dirs.ts";
-import { headingSection } from "./section.ts";
+import { headingSection, inOrder } from "./section.ts";
 
 // HARRY.md is loaded into every session, so it holds only what a session must know
 // before acting; everything that moved out keeps one home where a skill or the review
@@ -147,6 +147,8 @@ test("the store's file-tool form has one home, and exactly the commands that pre
     [],
     "a command cites the file-tool form without saying to read it and resolve the store before any look at .local/",
   );
+  for (const rel of holders)
+    inOrder(body(rel).toLowerCase(), rel, "before any look at .local/", " 2. ");
 });
 
 test("the item's shape has one home, and every site that shapes an item cites it", () => {
