@@ -1,20 +1,21 @@
 ---
 description: Cut a harry release — bump the version fields CLAUDE.md declares, add a CHANGELOG entry, verify and commit before the merge, then tag and push after it. Repo-local; resumable across the merge.
-argument-hint: '<version>'
+argument-hint: '[version]'
 ---
 
 # `/release` — cut a harry release
 
-Raw slash-command arguments: `$ARGUMENTS` — a single required `<version>` (strict
-`x.y.z`, no leading `v`).
+Raw slash-command arguments: `$ARGUMENTS` — an optional `<version>` (strict `x.y.z`,
+no leading `v`).
 
 A release has two phases because the tag must land on the commit that is on the
 default branch, and with squash merges (`skills/finishing/SKILL.md`) that commit exists only after
 the merge. **Phase A** bumps and commits on a branch; **Phase B** tags the merged
 result. A repo with nothing to bump skips Phase A and only tags.
 
-The version is strict `x.y.z` with no leading `v`; tags are `v<version>`. Missing or
-malformed → ask for it before doing anything else.
+The version is strict `x.y.z` with no leading `v`; tags are `v<version>`. Malformed →
+ask for it before doing anything else. None given → **Infer the version** below picks
+it, once the sync has fetched the tags it counts from.
 
 **Sync first**, before anything below reads a tag, a commit or a field. Every later
 step reads this state, and a tag fetched after the classification could turn the new
@@ -26,6 +27,18 @@ version into a downgrade.
    uncommitted changes would follow you onto the release branch and into its checks.
 3. **Sync.** Switch to the default branch. When a remote exists, `git pull` and
    `git fetch --tags origin`. If either fails, stop and report it.
+4. **Infer the version**, only when none was given:
+   `node .claude/scripts/release-state.mts next-version --start <starting-commit>`. A
+   non-zero exit is an environment or git problem: report its stderr and stop. On exit 0
+   it prints one line:
+   - `<version> <basis>` — say in one line that this release is `<version>` and why,
+     then go on with it as if it had been given. `bump`: a release commit for it is
+     already in the history, so this run resumes that release. `breaking`, `feat` or
+     `patch`: the highest-ranked commit since the latest tag. The user corrects a wrong
+     pick at Phase A's CHANGELOG draft, whose heading names the version.
+   - `none` — there is no tag to count from: ask for the version.
+   - `nothing` — no commit since the latest tag: say there is nothing to release, switch
+     back to where you started, and stop.
 
 ## What the repo declares
 

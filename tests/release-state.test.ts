@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadScript } from "./load-script.ts";
-import { headingSection, section } from "./section.ts";
+import { headingSection, inOrder, section } from "./section.ts";
 
 const {
   bumpSubject,
@@ -15,8 +15,12 @@ const {
   gitBumpCommitExists,
   gitTagExists,
   latestTag,
+  NEXT_VERSION_SENTINELS,
   parseVersion,
+  pendingBumpVersion,
   RELEASE_STATES,
+  ruleVersion,
+  VERSION_BASES,
 } = await loadScript(() => import("../.claude/scripts/release-state.mts"));
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -457,6 +461,141 @@ describe("a field holds the target only as a whole version token", () => {
   });
 });
 
+describe("ruleVersion", () => {
+  test("a feat with no breaking change bumps minor and resets patch", () => {
+    assert.deepEqual(ruleVersion("0.28.3", ["fix: a", "feat(cli): b", "docs: c"]), {
+      version: "0.29.0",
+      basis: "feat",
+    });
+  });
+  test("a breaking subject under 0.x bumps minor, not major", () => {
+    assert.deepEqual(ruleVersion("0.28.3", ["fix(api)!: drop x"]), {
+      version: "0.29.0",
+      basis: "breaking",
+    });
+  });
+  test("a breaking change at 1.0 or later bumps major", () => {
+    assert.deepEqual(ruleVersion("1.4.2", ["feat!: new shape"]), {
+      version: "2.0.0",
+      basis: "breaking",
+    });
+  });
+  test("a BREAKING CHANGE or BREAKING-CHANGE footer counts as breaking without a bang", () => {
+    for (const footer of ["BREAKING CHANGE", "BREAKING-CHANGE"])
+      assert.deepEqual(
+        ruleVersion("2.1.0", [`refactor: x\n\n${footer}: y is gone`]),
+        { version: "3.0.0", basis: "breaking" },
+        footer,
+      );
+  });
+  test("only fixes, chores and non-conventional subjects bump patch", () => {
+    assert.deepEqual(
+      ruleVersion("0.28.3", ["fix: a", "chore: b", "Merge branch 'x'", "featured: no"]),
+      {
+        version: "0.28.4",
+        basis: "patch",
+      },
+    );
+  });
+});
+
+describe("pendingBumpVersion", () => {
+  test("a bump subject newer than the latest tag is pending, the GitHub (#n) suffix included", () => {
+    assert.equal(
+      pendingBumpVersion("0.28.0", ["feat: x", "chore(release): bump version to 0.29.0 (#41)"]),
+      "0.29.0",
+    );
+  });
+  test("a bump at or behind the latest tag is not pending", () => {
+    assert.equal(
+      pendingBumpVersion("0.28.0", [
+        "chore(release): bump version to 0.28.0",
+        "chore(release): bump version to 0.27.1",
+      ]),
+      null,
+    );
+  });
+  test("of several pending bumps, the highest wins", () => {
+    assert.equal(
+      pendingBumpVersion("0.28.0", [
+        "chore(release): bump version to 0.30.0",
+        "chore(release): bump version to 0.29.0",
+      ]),
+      "0.30.0",
+    );
+  });
+  test("a subject with trailing text is not a bump", () => {
+    assert.equal(
+      pendingBumpVersion("0.28.0", ["chore(release): bump version to 0.29.0 and more"]),
+      null,
+    );
+  });
+});
+
+describe("next-version", () => {
+  function taggedRepo() {
+    const f = fixture();
+    f.git("commit", "-q", "--allow-empty", "-m", "init");
+    f.git("tag", "v0.4.0");
+    return f;
+  }
+  test("prints the rule's version and basis for the commits since the latest tag", () => {
+    const { dir, git } = taggedRepo();
+    git("commit", "-q", "--allow-empty", "-m", "fix: a");
+    git("commit", "-q", "--allow-empty", "-m", "feat: b");
+    assert.deepEqual(cli(dir, "next-version"), { code: 0, stdout: "0.5.0 feat", stderr: "" });
+  });
+  test("a bump commit on HEAD after the merge keeps the release's version", () => {
+    const { dir, git } = taggedRepo();
+    git("commit", "-q", "--allow-empty", "-m", "fix: a");
+    git(
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "chore(release): bump version to 0.4.1",
+      "-m",
+      "Co-Authored-By: t <t@t>",
+    );
+    assert.equal(cli(dir, "next-version").stdout, "0.4.1 bump");
+  });
+  test("a bump commit only on --start is found while the default branch lacks it", () => {
+    const { dir, git } = taggedRepo();
+    git("commit", "-q", "--allow-empty", "-m", "fix: a");
+    git("switch", "-q", "-c", "release");
+    git("commit", "-q", "--allow-empty", "-m", "chore(release): bump version to 0.4.1");
+    git("switch", "-q", "main");
+    assert.equal(cli(dir, "next-version").stdout, "0.4.1 patch");
+    assert.equal(cli(dir, "next-version", "--start", "release").stdout, "0.4.1 bump");
+  });
+  test("commits on --start alone do not feed the rule", () => {
+    const { dir, git } = taggedRepo();
+    git("commit", "-q", "--allow-empty", "-m", "fix: a");
+    git("switch", "-q", "-c", "topic");
+    git("commit", "-q", "--allow-empty", "-m", "feat: b");
+    git("switch", "-q", "main");
+    assert.equal(cli(dir, "next-version", "--start", "topic").stdout, "0.4.1 patch");
+  });
+  test("no commit since the latest tag prints nothing", () => {
+    const { dir } = taggedRepo();
+    assert.deepEqual(cli(dir, "next-version"), { code: 0, stdout: "nothing", stderr: "" });
+  });
+  test("no tag prints none", () => {
+    const { dir, git } = fixture();
+    git("commit", "-q", "--allow-empty", "-m", "feat: a");
+    assert.deepEqual(cli(dir, "next-version"), { code: 0, stdout: "none", stderr: "" });
+  });
+  test("any other argument is a usage error", () => {
+    const { dir } = taggedRepo();
+    for (const extra of [["0.5.0"], ["--start"], ["--field", "x"]]) {
+      const r = cli(dir, "next-version", ...extra);
+      assert.equal(r.code, 1, extra.join(" "));
+      assert.equal(r.stdout, "", extra.join(" "));
+      assert.match(r.stderr, /usage: next-version/, extra.join(" "));
+    }
+  });
+});
+
 test(".claude/commands/release.md runs the state script at its real path", () => {
   const md = readFileSync(path.join(repoRoot, ".claude/commands/release.md"), "utf8");
   assert.ok(md.includes(`node ${path.relative(repoRoot, SCRIPT)} `));
@@ -482,6 +621,25 @@ test("the subject release.md's Phase A commits under is the script's bump subjec
   const { dir, git } = fieldRepo();
   git("commit", "-q", "--allow-empty", "-m", subject);
   assert.equal(gitBumpCommitExists(dir, "9.8.7"), true);
+});
+
+test(".claude/commands/release.md infers a missing version from the script, after the sync", () => {
+  const md = readFileSync(path.join(repoRoot, ".claude/commands/release.md"), "utf8");
+  const step = section(
+    md,
+    ".claude/commands/release.md",
+    "4. **Infer the version**",
+    "## What the repo declares",
+  );
+  assert.ok(
+    step.includes(`node ${path.relative(repoRoot, SCRIPT)} next-version --start <starting-commit>`),
+    step,
+  );
+  for (const output of NEXT_VERSION_SENTINELS)
+    assert.ok(step.includes(`- \`${output}\` —`), `no branch for the ${output} output`);
+  const words = [...step.matchAll(/`([a-z]+)`/g)].map((m) => m[1]);
+  assert.deepEqual(new Set(words), new Set([...VERSION_BASES, ...NEXT_VERSION_SENTINELS]));
+  inOrder(md, ".claude/commands/release.md", "3. **Sync.**", "4. **Infer the version**");
 });
 
 test(".claude/commands/release.md takes the latest tag from the script", () => {

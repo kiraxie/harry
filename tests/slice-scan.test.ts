@@ -532,6 +532,11 @@ const CODE_SPAN_ALLOWED: { file: string; text: string; why: string }[] = [
     why: "the state names release.md lists, compared with the script's",
   },
   {
+    file: "release-state.test.ts",
+    text: "/`([a-z]+)`/g",
+    why: "the next-version outputs release.md's step 4 lists, compared with the script's",
+  },
+  {
     file: "session-writes.test.ts",
     text: "/`(mech|writer|security)`/",
     why: "three retired role names in a code span; it reads no span's content",

@@ -86,9 +86,14 @@ export function bumpSubject(version: string): string {
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const bumpSubjectPattern = (versionPattern: string) =>
+  new RegExp(
+    `^${escapeRegExp(bumpSubject("\0")).replace("\0", () => versionPattern)}( \\(#\\d+\\))?$`,
+  );
+
 export function gitBumpCommitExists(repoRoot: string, version: string, ref = "HEAD"): boolean {
   const literal = bumpSubject(version);
-  const subject = new RegExp(`^${escapeRegExp(literal)}( \\(#\\d+\\))?$`);
+  const subject = bumpSubjectPattern(escapeRegExp(version));
   return git(repoRoot, [
     "log",
     "-F",
@@ -106,6 +111,63 @@ export function gitBumpCommitExists(repoRoot: string, version: string, ref = "HE
 export function fieldHoldsTarget(repoRoot: string, fields: string[], version: string): boolean {
   const token = new RegExp(`(?<![\\d.])${version.replaceAll(".", "\\.")}(?![\\d.])`);
   return fields.some((field) => token.test(readFileSync(resolve(repoRoot, field), "utf8")));
+}
+
+export const VERSION_BASES = ["bump", "breaking", "feat", "patch"] as const;
+export const NEXT_VERSION_SENTINELS = ["none", "nothing"] as const;
+
+export type VersionBasis = (typeof VERSION_BASES)[number];
+type NextVersion = `${string} ${VersionBasis}` | (typeof NEXT_VERSION_SENTINELS)[number];
+
+export function pendingBumpVersion(latest: string, subjects: string[]): string | null {
+  const pattern = bumpSubjectPattern("(\\d+\\.\\d+\\.\\d+)");
+  let found: string | null = null;
+  for (const subject of subjects) {
+    const version = subject.match(pattern)?.[1];
+    if (version === undefined || compareVersions(version, latest) <= 0) continue;
+    if (found === null || compareVersions(version, found) > 0) found = version;
+  }
+  return found;
+}
+
+const BREAKING_SUBJECT = /^\w+(\([^)]*\))?!:/;
+const BREAKING_FOOTER = /^BREAKING[ -]CHANGE:/m;
+const FEAT_SUBJECT = /^feat(\([^)]*\))?:/;
+
+export function ruleVersion(
+  latest: string,
+  messages: string[],
+): { version: string; basis: Exclude<VersionBasis, "bump"> } {
+  const { major, minor, patch } = parseVersion(latest);
+  const breaking = messages.some((m) => BREAKING_SUBJECT.test(m) || BREAKING_FOOTER.test(m));
+  if (breaking) {
+    const version = major === 0 ? `0.${minor + 1}.0` : `${major + 1}.0.0`;
+    return { version, basis: "breaking" };
+  }
+  if (messages.some((m) => FEAT_SUBJECT.test(m))) {
+    return { version: `${major}.${minor + 1}.0`, basis: "feat" };
+  }
+  return { version: `${major}.${minor}.${patch + 1}`, basis: "patch" };
+}
+
+function commitMessages(repoRoot: string, range: string): string[] {
+  return git(repoRoot, ["log", "-z", "--format=%B", "--end-of-options", range, "--"])
+    .split("\0")
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0);
+}
+
+export function nextVersion(repoRoot: string, start?: string): NextVersion {
+  const latest = latestTag(repoRoot);
+  if (latest === null) return "none";
+  const onHead = commitMessages(repoRoot, `v${latest}..HEAD`);
+  const onStart = start === undefined ? [] : commitMessages(repoRoot, `v${latest}..${start}`);
+  const subjects = [...onHead, ...onStart].map((m) => m.split("\n", 1)[0]);
+  const bumped = pendingBumpVersion(latest, subjects);
+  if (bumped !== null) return `${bumped} bump`;
+  if (onHead.length === 0) return "nothing";
+  const { version, basis } = ruleVersion(latest, onHead);
+  return `${version} ${basis}`;
 }
 
 const repoRootOfCwd = () => git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
@@ -140,7 +202,7 @@ function parseArgs(argv: string[]) {
     else if (flag === "--start" && value !== undefined) start = value;
     else {
       throw new Error(
-        `unexpected argument: ${flag} (usage: <version> [--field <path>]... [--start <ref>] | latest-tag)`,
+        `unexpected argument: ${flag} (usage: <version> [--field <path>]... [--start <ref>] | latest-tag | next-version [--start <ref>])`,
       );
     }
     i++;
@@ -154,6 +216,12 @@ if (import.meta.main) {
     if (argv[0] === "latest-tag") {
       if (argv.length > 1) throw new Error("latest-tag takes no arguments");
       console.log(latestTag(repoRootOfCwd()) ?? "none");
+    } else if (argv[0] === "next-version") {
+      const rest = argv.slice(1);
+      if (!(rest.length === 0 || (rest.length === 2 && rest[0] === "--start"))) {
+        throw new Error("usage: next-version [--start <ref>]");
+      }
+      console.log(nextVersion(repoRootOfCwd(), rest[1]));
     } else {
       const { target, fields, start } = parseArgs(argv);
       console.log(run(target, fields, undefined, start));
