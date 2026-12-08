@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.29.0] - 2026-12-08
 
 ### Added
 
@@ -21,6 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   structural fix, then has the referee check every ruling and fix. Rows where the
   referee disagrees are marked. It writes nothing; limitations come with a suggested
   destination and a draft. Typed by you only.
+- **`/harry:refactor` carries out picked refactors without changing behavior.**
+  Give it `/harry:audit` findings or items you name. It takes the ones that remove,
+  merge or replace a layer, confirms each one's gain, why the layer exists and its
+  callers, gets your approval on a list of guard tests, then hands off to
+  brainstorming with the build rules written into the acceptance criteria. Vague
+  requests go to `/harry:audit`; a single cleanup that removes no layer takes the
+  normal flow. Typed by you only.
+- **`/harry:leftovers` runs finishing's leftover check on its own.** Before closing a
+  session, type `/harry:leftovers`. It runs the same check finishing does and also
+  reports uncommitted changes, unpushed commits and other worktrees. It changes
+  nothing. Typed by you only.
+- **`/release` infers the version when given none** (repo-local). A breaking change
+  bumps minor under 0.x, a feat bumps minor, anything else bumps patch; a pending
+  release commit keeps its version, so the run after the merge picks the same one.
 
 ### Changed
 
@@ -35,6 +49,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bucket describe the remediation. Older `findings.json` files stay valid, except one
   with a blank `remediation.strategy`, which is now refused. Run `/harry:sync` to pick
   up the new law.
+- **A squash and its PR body name the behavior changes you consented to.** The PR
+  body's Merge Danger lists each one in a line, and the squash message carries the
+  same lines, so git history keeps them after the item is gone.
+- **Commands find the item store through `companion store`, with no permission
+  prompt.** `/harry:leftovers`, `/harry:next`, `/harry:recap`, `/harry:retro` and
+  `/harry:triage` run one pre-approved line and read the store by the paths it
+  prints. `/harry:next` from a linked worktree no longer reports a missing store.
+  These five commands now need Node at run time and do not run on Windows.
+- **An instruction probe's fixture holds only what each side routes to.** Each side
+  gets the edited passage and what its own text sends the model to, so the old side
+  can no longer answer from a section only the new text cites (`references/tier-gates.md`).
+- **Five on-demand prose gaps closed.** `references/doc-types.md` defines the
+  user-written `## Roadmap`, tells an item line from an in-flight line without a
+  heading, and pins an item line's path to `.local/items/<slug>.md`. Finishing's
+  Discard names the item line, and files a kept check only once a missing `.local/`
+  is settled. Executing routes Minor findings by the rubric's Severity, and
+  brainstorming cites the INDEX line form instead of a copy.
+- **The root-cause eval runs the fixed code.** The case now has three screens sharing
+  one buggy formatter and passes only when the formatter is fixed, not when the reply
+  uses the right words.
+- **Eval examples read a Console API key** instead of a subscription token. The token
+  still works.
+- **`CLAUDE.md` keeps only working rules** (repo-local). The GitHub issue rules and the
+  probe rules moved to `.claude/references/`, read when needed; a probe fixture's
+  parent dirs hold no `CLAUDE.md`.
+- **Upstream pins moved** to ponytail 5.3.3 and mattpocock-skills 1.3.2, with nothing
+  pulled.
+
+### Fixed
+
+- **No command pre-approves a git rule with a wildcard.** `Bash(git diff:*)` also
+  approved `--output=<file>`, and `Bash(git grep:*)` approved `-O<program>`. Git reads
+  now run as Claude Code's own read-only commands or under an exact rule, and `node`
+  is pre-approved only for the plugin's own scripts.
+- **`/harry:retro` names a target for every candidate.** It resolves the item store
+  before printing its list, and before any look at `.local/`.
+- **Text eval sessions no longer run to the 128K output limit.** A session is told
+  which tools it has, capped at 8,000 output tokens per response and 3 minutes, and a
+  trial that still runs away is recorded as invalid and left out of the pass rate.
+- **Sandboxed eval sessions can run shell commands.** The CLI and zsh wrote temp files
+  under `/tmp`, which the jail denies; both now use the trial's own temp dir.
+- **Mutation runs can measure the eval runner.** The eval jail now allows the symlinks
+  mutator's worker makes, and their targets.
 
 ## [0.28.0] - 2026-12-01
 
