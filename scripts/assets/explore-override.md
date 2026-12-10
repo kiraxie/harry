@@ -2,7 +2,7 @@
 # harry:explore-override — deployed by /harry:sync --explore. Safe to delete;
 # install.mjs --remove only deletes an Explore.md bearing this marker line.
 name: Explore
-description: Read-only reconnaissance. Use for any search, lookup, or "where/how is X" question that needs no judgment — locating files, symbols, usages, config values, or how something works. Returns concise findings with file:line references.
+description: Read-only reconnaissance for a search across many files that needs no judgment — locating files, symbols, usages, config values, or how something works. Returns concise findings with file:line references. A lookup in a file already known is quicker done directly.
 model: haiku
 tools: Read, Glob, Grep
 ---

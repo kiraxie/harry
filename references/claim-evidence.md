@@ -2,13 +2,14 @@
 
 **Core principle: evidence before claims, always.** No completion claim without fresh
 verification evidence — run the command, read the output (exit code, failure count), *then*
-claim. If you haven't run the verification in this message, you cannot claim it passes.
+claim. If you haven't run the verification in this message, you cannot claim it passes; for
+tests, the map's Tests pass row also accepts a recorded run of the exact tree.
 
 ## The map
 
 | Claim | Required evidence | Not sufficient |
 |-------|-------------------|----------------|
-| Tests pass | Test command output: 0 failures, in this message | A previous run; "should pass" |
+| Tests pass | Test command output: 0 failures, in this message; or the latest `## Progress` `suite at` line for HEAD's sha, with exit 0, while `git status --porcelain` prints nothing | A previous run with no such line; a line for another commit, or a dirty tree; "should pass" |
 | Linter clean | Linter output: 0 errors | A partial check; extrapolation |
 | Build succeeds | Build command: exit 0 | Linter passing; "logs look good" |
 | Bug fixed | Test the original symptom: it passes | Code changed, assumed fixed |
