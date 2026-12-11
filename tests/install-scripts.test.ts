@@ -2,8 +2,8 @@
 // hand-authored, un-versioned global file (~/.claude/CLAUDE.md) and a project
 // .gitignore, so they must write atomically, keep a one-time backup, and never
 // mutate the user's bytes outside harry's marker block. Everything here runs
-// against a throwaway temp dir — never the real ~/.claude — via the HARRY_GLOBAL
-// override and init's explicit target-dir argument.
+// against a throwaway temp dir — never the real ~/.claude — via CLAUDE_CONFIG_DIR
+// and init's explicit target-dir argument.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -26,7 +26,9 @@ import { fileURLToPath } from "node:url";
 import { safeWrite, tempPathFor } from "../scripts/lib/atomic-write.mjs";
 import { run as initRun } from "../scripts/lib/init-ignore.mjs";
 import { run as installRun } from "../scripts/lib/install-laws.mjs";
+import { isolate, isolatedSpawn } from "./load-script.ts";
 import { headingSection } from "./section.ts";
+import { fixtureGit, mirrorEnv } from "./tool-mirror.ts";
 
 const BEGIN = "# >>> harry >>>";
 const END = "# <<< harry <<<";
@@ -52,15 +54,12 @@ function assertNoTempResidue(dir: string, what: string): void {
   assert.deepEqual(residue, [], `${what}: temp-file residue left behind`);
 }
 
-// Run `fn` with HARRY_GLOBAL pointed at `file`, restoring the prior value after.
-function withGlobal(file: string, fn: () => void): void {
-  const prev = process.env.HARRY_GLOBAL;
-  process.env.HARRY_GLOBAL = file;
+function withConfigDir(dir: string, fn: () => void): void {
+  const restore = isolate({ home: dir, config: dir, cwd: dir });
   try {
     fn();
   } finally {
-    if (prev === undefined) delete process.env.HARRY_GLOBAL;
-    else process.env.HARRY_GLOBAL = prev;
+    restore();
   }
 }
 
@@ -97,7 +96,7 @@ test("install.mjs: first install writes the block, drops a .bak, leaves no .tmp"
     const original = "# My rules\n\nUse TDD.\n";
     writeFileSync(g, original);
 
-    withGlobal(g, () => installRun());
+    withConfigDir(dir, () => installRun());
 
     const out = readFileSync(g, "utf8");
     assert.ok(out.includes(BEGIN), "marker block present");
@@ -117,7 +116,7 @@ test("install.mjs: re-install is idempotent and never clobbers the .bak", () => 
     const original = "# My rules\n\nUse TDD.\n";
     writeFileSync(g, original);
 
-    withGlobal(g, () => {
+    withConfigDir(dir, () => {
       installRun();
       const afterFirst = readFileSync(g, "utf8");
       installRun();
@@ -142,7 +141,7 @@ test("install.mjs: --remove strips the block cleanly", () => {
     const g = path.join(dir, "CLAUDE.md");
     writeFileSync(g, "# My rules\n\nUse TDD.\n");
 
-    withGlobal(g, () => {
+    withConfigDir(dir, () => {
       installRun();
       installRun({ remove: true });
     });
@@ -162,7 +161,7 @@ test("install.mjs: user content outside the block (incl. trailing newlines) is b
     const original = "# My rules\n\nUse TDD.\n\n\n"; // deliberate trailing blank lines
     writeFileSync(g, original);
 
-    withGlobal(g, () => {
+    withConfigDir(dir, () => {
       installRun();
       const installed = readFileSync(g, "utf8");
       assert.ok(
@@ -190,7 +189,7 @@ test("install.mjs: deploys a HARRY.md snapshot and imports the deployed copy, no
     // Snapshot lives beside the global file (both under <home>/.claude in real use).
     const snapshot = path.join(dir, "harry", "HARRY.md");
 
-    withGlobal(g, () => installRun());
+    withConfigDir(dir, () => installRun());
 
     assert.ok(existsSync(snapshot), "snapshot deployed under the fake HOME");
     assert.equal(
@@ -200,7 +199,10 @@ test("install.mjs: deploys a HARRY.md snapshot and imports the deployed copy, no
     );
 
     const out = readFileSync(g, "utf8");
-    assert.ok(out.includes(`@${snapshot}`), "block imports the deployed snapshot path");
+    assert.ok(
+      out.includes(`${BEGIN}\n@harry/HARRY.md\n${END}`),
+      "block imports the deployed snapshot, relative to the global file",
+    );
     assert.ok(
       !out.includes(`@${path.join(pluginRoot, "HARRY.md")}`),
       "block does NOT import the live repo/plugin HARRY.md",
@@ -217,7 +219,7 @@ test("install.mjs: re-run redeploys the snapshot and stays idempotent", () => {
     writeFileSync(g, "# My rules\n\nUse TDD.\n");
     const snapshot = path.join(dir, "harry", "HARRY.md");
 
-    withGlobal(g, () => {
+    withConfigDir(dir, () => {
       installRun();
       const afterFirst = readFileSync(g, "utf8");
       // Simulate the deployed snapshot drifting; a re-run must overwrite it.
@@ -238,27 +240,21 @@ test("install.mjs: re-run redeploys the snapshot and stays idempotent", () => {
   }
 });
 
-test("install.mjs: migrates an old direct-repo import to the deployed snapshot on re-run", () => {
-  const dir = tmpDir("harry-install-test-");
-  try {
-    const g = path.join(dir, "CLAUDE.md");
-    // A global file that already has a harry block wired the OLD way: a live
-    // @-import pointing straight at the plugin checkout's HARRY.md.
-    const oldImport = `@${path.join(pluginRoot, "HARRY.md")}`;
-    writeFileSync(g, `# My rules\n\n${BEGIN}\n${oldImport}\n${END}\n`);
-    const snapshot = path.join(dir, "harry", "HARRY.md");
+for (const [name, oldImport] of [
+  ["a direct-repo import", (_dir: string) => `@${path.join(pluginRoot, "HARRY.md")}`],
+  ["an absolute snapshot import", (dir: string) => `@${path.join(dir, "harry", "HARRY.md")}`],
+] as const) {
+  test(`install.mjs: a re-run over ${name} rewrites it as the relative snapshot import`, () => {
+    withTmp("harry-install-test-", (dir) => {
+      const g = path.join(dir, "CLAUDE.md");
+      writeFileSync(g, `# My rules\n\n${BEGIN}\n${oldImport(dir)}\n${END}\n`);
 
-    withGlobal(g, () => installRun());
+      withConfigDir(dir, () => installRun());
 
-    const out = readFileSync(g, "utf8");
-    assert.equal(out.split(BEGIN).length, 2, "still exactly one block (no duplicate)");
-    assert.ok(!out.includes(oldImport), "old direct-repo import is gone");
-    assert.ok(out.includes(`@${snapshot}`), "block now imports the deployed snapshot");
-    assert.ok(out.includes("# My rules"), "user content preserved through migration");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+      assert.equal(readFileSync(g, "utf8"), `# My rules\n\n${BEGIN}\n@harry/HARRY.md\n${END}\n`);
+    });
+  });
+}
 
 test("install.mjs: --explore deploys the user-level Explore override (haiku, marked)", () => {
   const dir = tmpDir("harry-install-test-");
@@ -267,7 +263,7 @@ test("install.mjs: --explore deploys the user-level Explore override (haiku, mar
     writeFileSync(g, "# My rules\n");
     const explore = path.join(dir, "agents", "Explore.md");
 
-    withGlobal(g, () => installRun({ explore: true }));
+    withConfigDir(dir, () => installRun({ explore: true }));
 
     assert.ok(existsSync(explore), "Explore override written under the fake HOME's agents/");
     const body = readFileSync(explore, "utf8");
@@ -284,7 +280,7 @@ test("install.mjs: a plain install does NOT deploy the Explore override (opt-in)
   try {
     const g = path.join(dir, "CLAUDE.md");
     writeFileSync(g, "# My rules\n");
-    withGlobal(g, () => installRun());
+    withConfigDir(dir, () => installRun());
     assert.ok(
       !existsSync(path.join(dir, "agents", "Explore.md")),
       "no Explore override without --explore",
@@ -304,7 +300,7 @@ test("install.mjs: --explore does NOT overwrite a user's own (unmarked) Explore.
     mkdirSync(path.dirname(explore), { recursive: true });
     writeFileSync(explore, mine);
 
-    withGlobal(g, () => installRun({ explore: true }));
+    withConfigDir(dir, () => installRun({ explore: true }));
 
     assert.equal(
       readFileSync(explore, "utf8"),
@@ -323,7 +319,7 @@ test("install.mjs: --remove deletes harry's Explore override but never a user's 
     writeFileSync(g, "# My rules\n");
     const explore = path.join(dir, "agents", "Explore.md");
 
-    withGlobal(g, () => {
+    withConfigDir(dir, () => {
       // harry's own override → --remove deletes it
       installRun({ explore: true });
       assert.ok(existsSync(explore), "override present after --explore");
@@ -351,7 +347,7 @@ test("install.mjs: run reports each file it acted on, by path", () => {
     const snapshot = { path: path.join(dir, "harry", "HARRY.md") };
     const explore = path.join(dir, "agents", "Explore.md");
     const guard = { path: path.join(dir, "harry", "secret-guard.mjs") };
-    withGlobal(global, () => {
+    withConfigDir(dir, () => {
       assert.deepEqual(installRun(), {
         path: global,
         imported: true,
@@ -397,8 +393,7 @@ function guardDecision(copy: string, home: string): string {
 
 test("install.mjs: deploys a standalone copy of the secret guard that denies under --deny", () => {
   withTmp("harry-install-test-", (dir) => {
-    const g = path.join(dir, "CLAUDE.md");
-    withGlobal(g, () => installRun());
+    withConfigDir(dir, () => installRun());
     const copy = path.join(dir, "harry", "secret-guard.mjs");
     assert.equal(readFileSync(copy, "utf8"), sourceGuard);
     const lone = path.join(tmpDir("harry-guard-alone-"), "secret-guard.mjs");
@@ -411,60 +406,85 @@ test("install.mjs: deploys a standalone copy of the secret guard that denies und
   });
 });
 
+const TOOLS = ["crapper", "dryer", "mutator"];
+
 const installed = (dir: string) => [
   path.join(dir, "CLAUDE.md"),
   path.join(dir, "harry", "HARRY.md"),
   path.join(dir, "harry", "secret-guard.mjs"),
   path.join(dir, "agents", "Explore.md"),
+  ...TOOLS.map((t) => path.join(dir, "harry", "tools", t, ".git")),
 ];
 
-const configDirs: [string, (d: string) => NodeJS.ProcessEnv, string, string[]][] = [
-  [
-    "HARRY_GLOBAL outranks CLAUDE_CONFIG_DIR",
-    (d) => ({
-      HARRY_GLOBAL: path.join(d, "global", "CLAUDE.md"),
-      CLAUDE_CONFIG_DIR: path.join(d, "config"),
-    }),
-    "global",
-    ["config", "home/.claude"],
-  ],
-  [
-    "CLAUDE_CONFIG_DIR alone",
-    (d) => ({ CLAUDE_CONFIG_DIR: path.join(d, "config") }),
-    "config",
-    ["home/.claude"],
-  ],
-  ["neither", () => ({}), "home/.claude", []],
+/** Bare one-commit repos named as the pinned tools, served in place of GitHub by url.insteadOf. */
+function toolMirror(dir: string): NodeJS.ProcessEnv {
+  const mirror = path.join(dir, "mirror");
+  for (const name of TOOLS) {
+    const work = path.join(dir, "work", name);
+    mkdirSync(work, { recursive: true });
+    fixtureGit(work, ["init", "-q", "-b", "main"]);
+    writeFileSync(path.join(work, "NEWS"), `${name}\n`);
+    fixtureGit(work, ["add", "-A"]);
+    fixtureGit(work, ["commit", "-q", "-m", "stub"]);
+    fixtureGit(dir, ["clone", "-q", "--bare", work, path.join(mirror, `${name}.git`)]);
+  }
+  return mirrorEnv(mirror);
+}
+
+const configDirs: [string, (d: string) => string | undefined, string, string[]][] = [
+  ["CLAUDE_CONFIG_DIR set", (d) => path.join(d, "config"), "config", []],
+  ["CLAUDE_CONFIG_DIR unset", () => undefined, "home/.claude", ["config"]],
+  ["CLAUDE_CONFIG_DIR empty", () => "", "home/.claude", ["config"]],
+  ["CLAUDE_CONFIG_DIR relative", () => path.join("rel", "cfg"), "rel/cfg", ["config"]],
 ];
-for (const [name, vars, into, untouched] of configDirs) {
-  test(`install.mjs: every file lands in one config dir (${name})`, () => {
+for (const [name, config, into, untouched] of configDirs) {
+  test(`install.mjs --explore --tools: every file lands in one config dir (${name})`, () => {
     withTmp("harry-install-test-", (dir) => {
       const home = path.join(dir, "home");
       mkdirSync(home);
-      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
-      delete env.HARRY_GLOBAL;
-      delete env.CLAUDE_CONFIG_DIR;
-      Object.assign(env, vars(dir));
+      const iso = isolatedSpawn({ home, config: config(dir), cwd: dir });
       const r = spawnSync(
         process.execPath,
-        [path.join(pluginRoot, "scripts", "install.mjs"), "--explore"],
-        { encoding: "utf8", env },
+        [path.join(pluginRoot, "scripts", "install.mjs"), "--explore", "--tools"],
+        { encoding: "utf8", env: { ...iso.env, ...toolMirror(dir) }, cwd: iso.cwd },
       );
-      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^Wired HARRY\.md into /, r.stderr);
       for (const file of installed(path.join(dir, into)))
         assert.ok(existsSync(file), `${file} missing`);
-      assert.match(
-        readFileSync(path.join(dir, into, "CLAUDE.md"), "utf8"),
-        new RegExp(
-          `@${path.join(dir, into, "harry", "HARRY.md").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+      assert.ok(
+        readFileSync(path.join(dir, into, "CLAUDE.md"), "utf8").includes(
+          `${BEGIN}\n@harry/HARRY.md\n${END}`,
         ),
       );
+      if (into !== "home/.claude") assert.deepEqual(readdirSync(home), [], "HOME gained a file");
       for (const other of untouched)
-        for (const file of installed(path.join(dir, other)))
-          assert.equal(existsSync(file), false, `${file} written`);
+        assert.equal(existsSync(path.join(dir, other)), false, `${other} written`);
     });
   });
 }
+
+test("install.mjs refuses HARRY_GLOBAL, naming CLAUDE_CONFIG_DIR, and writes nothing", () => {
+  withTmp("harry-install-test-", (dir) => {
+    const home = path.join(dir, "home");
+    const config = path.join(dir, "config");
+    mkdirSync(home);
+    mkdirSync(config);
+    const r = cli(
+      "install.mjs",
+      ["--explore"],
+      {
+        HOME: home,
+        CLAUDE_CONFIG_DIR: config,
+        HARRY_GLOBAL: path.join(dir, "global", "CLAUDE.md"),
+      },
+      { expectStatus: 1 },
+    );
+    assert.match(r.stderr, /CLAUDE_CONFIG_DIR/);
+    assert.deepEqual(readdirSync(dir).sort(), ["config", "home"]);
+    assert.deepEqual(readdirSync(home), []);
+    assert.deepEqual(readdirSync(config), []);
+  });
+});
 
 test("init.mjs: appends plain ignore entries (no harry branding) with a .bak", () => {
   const dir = tmpDir("harry-init-test-");
@@ -808,10 +828,14 @@ function cli(
   env: Record<string, string> = {},
   { expectStatus = 0 }: { expectStatus?: number } = {},
 ): CliResult {
+  const scratch = tmpDir("harry-cli-");
+  const iso = isolatedSpawn({ home: scratch, config: path.join(scratch, ".claude"), cwd: scratch });
   const r = spawnSync(process.execPath, [path.join(pluginRoot, "scripts", script), ...args], {
-    env: { ...process.env, ...env },
+    env: { ...iso.env, ...env },
+    cwd: iso.cwd,
     encoding: "utf8",
   });
+  rmSync(scratch, { recursive: true, force: true });
   assert.equal(
     r.status,
     expectStatus,
@@ -881,7 +905,7 @@ test("init.mjs CLI: a file as target is one stderr line and exit 1", () => {
 // The CLI prints the paths run acted on; a prefix match cannot tell one path from another.
 test("install.mjs CLI: --explore then --remove print each file's full path", () => {
   withTmp("harry-install-cli-", (dir) => {
-    const env = { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") };
+    const env = { CLAUDE_CONFIG_DIR: dir };
     assert.equal(
       cli("install.mjs", ["--explore"], env).stdout,
       `Wired HARRY.md into ${dir}/CLAUDE.md\n` +
@@ -899,7 +923,7 @@ test("install.mjs CLI: --explore then --remove print each file's full path", () 
 
 test("install.mjs CLI: a first run names the global file and each deployed file", () => {
   withTmp("harry-install-cli-", (dir) => {
-    const out = cli("install.mjs", ["--explore"], { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") });
+    const out = cli("install.mjs", ["--explore"], { CLAUDE_CONFIG_DIR: dir });
     assert.match(
       out.stdout,
       /^Wired HARRY\.md into .*\nDeployed HARRY\.md snapshot to .*\nDeployed secret guard to .*\nDeployed Explore override to /,
@@ -909,7 +933,7 @@ test("install.mjs CLI: a first run names the global file and each deployed file"
 
 test("install.mjs CLI: a re-run that changes nothing says so", () => {
   withTmp("harry-install-cli-", (dir) => {
-    const env = { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") };
+    const env = { CLAUDE_CONFIG_DIR: dir };
     cli("install.mjs", ["--explore"], env);
     assert.match(cli("install.mjs", ["--explore"], env).stdout, /^Already up to date: [^\n]*\n$/);
   });
@@ -917,7 +941,7 @@ test("install.mjs CLI: a re-run that changes nothing says so", () => {
 
 test("install.mjs CLI: a resync that only refreshes the snapshot names only the snapshot", () => {
   withTmp("harry-install-cli-", (dir) => {
-    const env = { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") };
+    const env = { CLAUDE_CONFIG_DIR: dir };
     cli("install.mjs", [], env);
     writeFileSync(path.join(dir, "harry", "HARRY.md"), "an older HARRY.md\n");
     assert.match(cli("install.mjs", [], env).stdout, /^Deployed HARRY\.md snapshot to [^\n]*\n$/);
@@ -926,7 +950,7 @@ test("install.mjs CLI: a resync that only refreshes the snapshot names only the 
 
 test("install.mjs CLI: --remove names the global file and the removed override", () => {
   withTmp("harry-install-cli-", (dir) => {
-    const env = { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") };
+    const env = { CLAUDE_CONFIG_DIR: dir };
     cli("install.mjs", ["--explore"], env);
     assert.match(
       cli("install.mjs", ["--remove"], env).stdout,
@@ -937,7 +961,7 @@ test("install.mjs CLI: --remove names the global file and the removed override",
 
 test("install.mjs CLI: --remove with nothing installed says so", () => {
   withTmp("harry-install-cli-", (dir) => {
-    const env = { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") };
+    const env = { CLAUDE_CONFIG_DIR: dir };
     assert.match(
       cli("install.mjs", ["--remove"], env).stdout,
       /^No harry import to remove in [^\n]*\n$/,
@@ -949,7 +973,7 @@ test("install.mjs CLI: a deploy skipped for a user's own Explore.md is reported 
   withTmp("harry-install-cli-", (dir) => {
     mkdirSync(path.join(dir, "agents"));
     writeFileSync(path.join(dir, "agents", "Explore.md"), "my own\n");
-    const r = cli("install.mjs", ["--explore"], { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") });
+    const r = cli("install.mjs", ["--explore"], { CLAUDE_CONFIG_DIR: dir });
     assert.match(r.stdout, /^Wired HARRY\.md into /);
     assert.doesNotMatch(r.stdout, /Deployed Explore override/);
     assert.match(r.stderr, /isn't harry's — leaving it untouched/);
@@ -961,7 +985,7 @@ test("install.mjs CLI: --remove that only drops the Explore override names that 
     mkdirSync(path.join(dir, "agents"));
     writeFileSync(path.join(dir, "agents", "Explore.md"), "harry:explore-override\n");
     assert.match(
-      cli("install.mjs", ["--remove"], { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") }).stdout,
+      cli("install.mjs", ["--remove"], { CLAUDE_CONFIG_DIR: dir }).stdout,
       /^Removed Explore override [^\n]*\n$/,
     );
   });
@@ -969,7 +993,7 @@ test("install.mjs CLI: --remove that only drops the Explore override names that 
 
 test("install.mjs CLI: --remove on a fresh home creates no directory", () => {
   withTmp("harry-install-cli-", (dir) => {
-    cli("install.mjs", ["--remove"], { HARRY_GLOBAL: path.join(dir, "claude", "CLAUDE.md") });
+    cli("install.mjs", ["--remove"], { CLAUDE_CONFIG_DIR: path.join(dir, "claude") });
     assert.ok(!existsSync(path.join(dir, "claude")), "no empty claude/ left behind");
   });
 });

@@ -54,8 +54,7 @@ project's `.gitignore` block; the global laws stay, and `pnpm run install-laws -
 strips the import block and harry's Explore override, leaving the deployed snapshot for
 you to delete.) The laws
 step also warns about entries in your global file that harry supersedes; it never edits
-your own rules. `HARRY_GLOBAL=<path>` points the installer at another global file and puts
-everything else it installs beside that file, ahead of `$CLAUDE_CONFIG_DIR`.
+your own rules.
 
 The laws are a **snapshot**, not a live reference to the plugin checkout: after
 updating the plugin (or editing `HARRY.md`), re-run `/harry:sync` (or
@@ -174,9 +173,10 @@ every time:
 - **dryer** — function pairs with the same structure under different names.
 - **mutator** — mutation testing: small edits (`>` to `>=`) the tests do not catch.
 
-`/harry:sync --tools` clones them into `~/.claude/harry/tools/` at the commits harry
-pins; a release moves the pins. They are optional: without them, everything else works
-and the metrics output says each tool is not installed.
+`/harry:sync --tools` clones them into `~/.claude/harry/tools/`, or
+`$CLAUDE_CONFIG_DIR/harry/tools/` when that is set, at the commits harry pins; a release
+moves the pins. They are optional: without them, everything else works and the metrics
+output says each tool is not installed.
 
 When installed, the executing skill runs `companion metrics` while the review reads. It scores
 the unit's changed files, writes a facts file, and the reviewer must answer every line

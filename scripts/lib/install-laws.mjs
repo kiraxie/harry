@@ -2,10 +2,10 @@
 // HARRY.md (even uncommitted) changes nothing installed until this re-runs.
 
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { safeWrite } from "./atomic-write.mjs";
+import { configRoot, harryDir } from "./harry-dir.mjs";
 import { applyMarkerBlock } from "./markers.mjs";
 import { warnStale } from "./stale-entries.mjs";
 
@@ -14,27 +14,18 @@ const END = "# <<< harry <<<";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-// HARRY_GLOBAL outranks CLAUDE_CONFIG_DIR so a test that sets it never writes to a
-// developer's real config dir.
-function configDir() {
-  const global = process.env.HARRY_GLOBAL;
-  return resolve(
-    global ? dirname(global) : process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
-  );
-}
-
 function globalPath() {
-  return process.env.HARRY_GLOBAL || join(configDir(), "CLAUDE.md");
+  return join(configRoot(), "CLAUDE.md");
 }
 
 function snapshotPath() {
-  return join(configDir(), "harry", "HARRY.md");
+  return join(harryDir(), "HARRY.md");
 }
 
 const GUARD_SOURCE = join(pluginRoot, "scripts", "secret-guard.mjs");
 
 function guardPath() {
-  return join(configDir(), "harry", "secret-guard.mjs");
+  return join(harryDir(), "secret-guard.mjs");
 }
 
 /** @param {string} existing @param {{ remove: boolean; importPath: string }} opts @returns {string} */
@@ -52,7 +43,7 @@ const EXPLORE_MARKER = "harry:explore-override";
 const EXPLORE_SOURCE = join(pluginRoot, "scripts", "assets", "explore-override.md");
 
 function explorePath() {
-  return join(configDir(), "agents", "Explore.md");
+  return join(configRoot(), "agents", "Explore.md");
 }
 
 /** @typedef {"deployed" | "unchanged" | "skipped" | "removed" | "absent"} ExploreOutcome */
@@ -111,7 +102,10 @@ export function run({ remove = false, explore = false } = {}) {
     guardChanged = safeWrite(guardPath(), readFileSync(GUARD_SOURCE, "utf8"));
     if (explore) exploreOutcome = deployExplore();
   }
-  const imported = safeWrite(path, applyImport(existing, { remove, importPath: snapshot }));
+  // Claude Code resolves an @-import against the file holding it, so a relative
+  // CLAUDE_CONFIG_DIR still reaches the snapshot.
+  const importPath = relative(dirname(path), snapshot);
+  const imported = safeWrite(path, applyImport(existing, { remove, importPath }));
   return {
     path,
     imported,

@@ -3,8 +3,8 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { harryDir } from "./harry-dir.mjs";
 import { isExecutableFile, resolveOnPath } from "./path-search.mjs";
 
 /**
@@ -39,7 +39,7 @@ export const PINNED_TOOLS = [
 ];
 
 export function toolsDir() {
-  return join(homedir(), ".claude", "harry", "tools");
+  return join(harryDir(), "tools");
 }
 
 /** @param {string} name */

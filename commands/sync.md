@@ -38,20 +38,21 @@ commits harry pins, and runs each once so its Python venv is built now. An exist
 clean clone moves to the pin; a clone with local changes is left as is and reported.
 These are the tools `companion metrics` runs (`skills/executing/SKILL.md` **Steps**,
 `/audit`); without them metrics reports each as not installed. Without `--tools`, sync
-never touches `~/.claude/harry/tools/`. The tools need Python 3.11 or newer.
+never touches that tools dir. The tools need Python 3.11 or newer.
 
 It deploys a snapshot of the plugin's current `HARRY.md` to
-`~/.claude/harry/HARRY.md` and inserts a marker-wrapped `@~/.claude/harry/HARRY.md`
-import into `~/.claude/CLAUDE.md` (idempotent — re-running in another project is a
-harmless no-op; it also warns about stale global entries harry supersedes). It also
+`~/.claude/harry/HARRY.md` and inserts into `~/.claude/CLAUDE.md` a marker-wrapped
+`@harry/HARRY.md` import, which Claude Code resolves against that file (idempotent —
+re-running in another project is a harmless no-op; it also warns about stale global
+entries harry supersedes). It also
 deploys a copy of harry's secret guard to `~/.claude/harry/secret-guard.mjs`, a stable
 path outside the plugin's versioned cache; Claude Code runs the guard from the plugin
 itself, and a Codex hook on the copy is not supported yet. With
 `--explore` it additionally writes `~/.claude/agents/Explore.md` (a marked file
-`--remove` can safely strip). When `$CLAUDE_CONFIG_DIR` is set, every one of these paths
-sits under it in place of `~/.claude`. This is a **snapshot**, not a live reference to the
-plugin checkout: after the plugin is updated (or `HARRY.md` is edited), re-run this
-to re-deploy and resync. Return its output verbatim.
+`--remove` can safely strip). When `$CLAUDE_CONFIG_DIR` is set, every one of these
+paths, the tools dir included, sits under it in place of `~/.claude`. This is a
+**snapshot**, not a live reference to the plugin checkout: after the plugin is updated
+(or `HARRY.md` is edited), re-run this to re-deploy and resync. Return its output verbatim.
 
 ## Phase 2 — Gitignore
 

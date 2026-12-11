@@ -5,6 +5,24 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **The metrics tools follow `$CLAUDE_CONFIG_DIR`.** harry now puts every file it
+  installs under one directory: `$CLAUDE_CONFIG_DIR` when that is set, otherwise
+  `~/.claude`. Before, the tools always went to `~/.claude/harry/tools/`. If you set
+  `$CLAUDE_CONFIG_DIR`, run `/harry:sync --tools` once to clone them in the new place.
+  The old clones under `~/.claude/harry/tools/` are not moved; delete them by hand.
+- **The laws import is now relative.** `/harry:sync` writes `@harry/HARRY.md` into your
+  global `CLAUDE.md` instead of a full path, so it still works when
+  `$CLAUDE_CONFIG_DIR` is a relative path. The next sync rewrites the old line.
+
+### Removed
+
+- **`HARRY_GLOBAL` is gone.** The installer now refuses to run while it is set. Set
+  `CLAUDE_CONFIG_DIR` to the directory instead.
+
 ## [0.29.0] - 2026-12-08
 
 ### Added

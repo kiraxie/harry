@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 import { floorRefusal } from "./lib/node-floor.mjs";
 
-const refusal = floorRefusal(process.versions.node);
+const refusal =
+  floorRefusal(process.versions.node) ??
+  (process.env.HARRY_GLOBAL
+    ? "harry: HARRY_GLOBAL is no longer read; set CLAUDE_CONFIG_DIR to the directory instead."
+    : null);
 if (refusal) {
   console.error(refusal);
   process.exitCode = 1;

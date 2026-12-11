@@ -168,7 +168,7 @@ function spawnCodex(args, options) {
   if (command === null) {
     return Promise.resolve({ status: null, signal: null, error: codexNotFound("spawn codex") });
   }
-  return new Promise((resolve3) => {
+  return new Promise((resolve4) => {
     let child;
     const forward = (signal) => {
       try {
@@ -206,7 +206,7 @@ function spawnCodex(args, options) {
     child.stdin?.end(options.input);
     child.on("close", (code, signal) => {
       stopForwarding();
-      resolve3({
+      resolve4({
         status: spawnError ? null : code,
         signal,
         error: spawnError ?? stdinError
@@ -464,7 +464,7 @@ ${reason}
 // src/commands/metrics.ts
 var import_node_fs16 = require("node:fs");
 var import_node_os8 = __toESM(require("node:os"), 1);
-var import_node_path18 = __toESM(require("node:path"), 1);
+var import_node_path19 = __toESM(require("node:path"), 1);
 
 // src/lib/git.ts
 var import_node_child_process3 = require("node:child_process");
@@ -562,7 +562,7 @@ function resolveReviewTarget(cwd, options = {}) {
 
 // src/lib/metrics/crapper.ts
 var import_node_fs10 = require("node:fs");
-var import_node_path10 = __toESM(require("node:path"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 
 // src/lib/metrics/edn.ts
 var DELIMITERS = /* @__PURE__ */ new Set(["{", "}", "[", "]", '"', ";"]);
@@ -809,13 +809,25 @@ function withSnapshot(root, ref, fn) {
 var import_node_child_process6 = require("node:child_process");
 var import_node_fs9 = require("node:fs");
 var import_node_os6 = __toESM(require("node:os"), 1);
-var import_node_path9 = __toESM(require("node:path"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
 
 // scripts/lib/tools.mjs
 var import_node_child_process5 = require("node:child_process");
 var import_node_fs8 = require("node:fs");
+var import_node_path9 = require("node:path");
+
+// scripts/lib/harry-dir.mjs
 var import_node_os5 = require("node:os");
 var import_node_path8 = require("node:path");
+function configRoot() {
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  return dir ? (0, import_node_path8.resolve)(dir) : (0, import_node_path8.join)((0, import_node_os5.homedir)(), ".claude");
+}
+function harryDir() {
+  return (0, import_node_path8.join)(configRoot(), "harry");
+}
+
+// scripts/lib/tools.mjs
 var PINNED_TOOLS = [
   {
     name: "crapper",
@@ -837,19 +849,19 @@ var PINNED_TOOLS = [
   }
 ];
 function toolsDir() {
-  return (0, import_node_path8.join)((0, import_node_os5.homedir)(), ".claude", "harry", "tools");
+  return (0, import_node_path9.join)(harryDir(), "tools");
 }
 function toolClone(name) {
-  return (0, import_node_path8.join)(toolsDir(), name);
+  return (0, import_node_path9.join)(toolsDir(), name);
 }
 function toolLauncher(clone, name) {
-  return (0, import_node_path8.join)(clone, name);
+  return (0, import_node_path9.join)(clone, name);
 }
 function venvDir(clone) {
-  return (0, import_node_path8.join)(clone, ".venv");
+  return (0, import_node_path9.join)(clone, ".venv");
 }
 function venvPython(clone) {
-  return (0, import_node_path8.join)(venvDir(clone), "bin", "python");
+  return (0, import_node_path9.join)(venvDir(clone), "bin", "python");
 }
 function normalizeDist(name) {
   return name.toLowerCase().replace(/[-_.]+/g, "_");
@@ -863,9 +875,9 @@ function venvInstalled(clone, dist) {
     }
   };
   const want = normalizeDist(dist);
-  const lib = (0, import_node_path8.join)(venvDir(clone), "lib");
+  const lib = (0, import_node_path9.join)(venvDir(clone), "lib");
   return dirs(lib).filter((py) => py.startsWith("python")).some(
-    (py) => dirs((0, import_node_path8.join)(lib, py, "site-packages")).some(
+    (py) => dirs((0, import_node_path9.join)(lib, py, "site-packages")).some(
       (d) => d.endsWith(".dist-info") && normalizeDist(d.split("-")[0]) === want
     )
   );
@@ -912,7 +924,7 @@ function findTool(name) {
   return { name, dir, launcher, python, commit };
 }
 function spawnTool(bin, args) {
-  const cwd = (0, import_node_fs9.mkdtempSync)(import_node_path9.default.join(import_node_os6.default.tmpdir(), "harry-tool-"));
+  const cwd = (0, import_node_fs9.mkdtempSync)(import_node_path10.default.join(import_node_os6.default.tmpdir(), "harry-tool-"));
   try {
     const res = (0, import_node_child_process6.spawnSync)(bin, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
     throwIfInterrupted(res);
@@ -941,7 +953,7 @@ function runCrapper(tool, root, files, coverage) {
   const run = runTool(tool, [mode, "--root", root, ...files]);
   if (run.status !== 0) throw new Error(`crapper exited ${run.status}
 ${failureTail(run)}`);
-  const text = (0, import_node_fs10.readFileSync)(import_node_path10.default.join(root, ".metrics", "crap.edn"), "utf8");
+  const text = (0, import_node_fs10.readFileSync)(import_node_path11.default.join(root, ".metrics", "crap.edn"), "utf8");
   const snap = parseEdn(text);
   if (!Array.isArray(snap?.entries)) throw new Error("crap.edn has no :entries vector");
   return snap.entries;
@@ -1024,7 +1036,7 @@ function renderOverBar(entries, located) {
 
 // src/lib/metrics/dryer.ts
 var import_node_fs11 = require("node:fs");
-var import_node_path11 = __toESM(require("node:path"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 var DRYER_SCOPE_NOTE = "dryer compares TypeScript (.ts .tsx .mts .cts), Java, Go, Rust, Python and Clojure; .js/.mjs files are not compared.";
 function runDryer(tool, dir) {
   const run = runTool(tool, ["--root", dir]);
@@ -1032,7 +1044,7 @@ function runDryer(tool, dir) {
 ${failureTail(run)}`);
   let text;
   try {
-    text = (0, import_node_fs11.readFileSync)(import_node_path11.default.join(dir, ".metrics", "dry.edn"), "utf8");
+    text = (0, import_node_fs11.readFileSync)(import_node_path12.default.join(dir, ".metrics", "dry.edn"), "utf8");
   } catch {
     if (/No source files to analyze/.test(run.stdout)) return [];
     throw new Error(`dryer wrote no .metrics/dry.edn
@@ -1057,22 +1069,22 @@ function touching(pairs, files) {
 var import_node_child_process7 = require("node:child_process");
 var import_node_fs12 = require("node:fs");
 var import_node_module = require("node:module");
-var import_node_path12 = __toESM(require("node:path"), 1);
+var import_node_path13 = __toESM(require("node:path"), 1);
 var NODE_EXT = /* @__PURE__ */ new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 var PYTHON_MARKERS = ["pyproject.toml", "setup.cfg", "setup.py", "pytest.ini"];
 function kindOf(rel) {
-  const ext = import_node_path12.default.posix.extname(rel);
+  const ext = import_node_path13.default.posix.extname(rel);
   if (NODE_EXT.has(ext)) return "node";
   if (ext === ".py") return "python";
   return "other";
 }
 function nearest(root, rel, markers) {
-  let dir = import_node_path12.default.posix.dirname(rel);
+  let dir = import_node_path13.default.posix.dirname(rel);
   for (; ; ) {
     const here = dir === "." ? "" : dir;
-    if (markers.some((m) => (0, import_node_fs12.existsSync)(import_node_path12.default.join(root, here, m)))) return here;
+    if (markers.some((m) => (0, import_node_fs12.existsSync)(import_node_path13.default.join(root, here, m)))) return here;
     if (here === "") return "";
-    dir = import_node_path12.default.posix.dirname(dir);
+    dir = import_node_path13.default.posix.dirname(dir);
   }
 }
 function groupFiles(root, files) {
@@ -1082,7 +1094,7 @@ function groupFiles(root, files) {
     const dir = kind === "node" ? nearest(root, rel, ["package.json"]) : kind === "python" ? nearest(root, rel, PYTHON_MARKERS) : "";
     const key2 = `${kind}\0${dir}`;
     const group = groups.get(key2) ?? { dir, kind, files: [] };
-    group.files.push(dir === "" ? rel : import_node_path12.default.posix.relative(dir, rel));
+    group.files.push(dir === "" ? rel : import_node_path13.default.posix.relative(dir, rel));
     groups.set(key2, group);
   }
   return [...groups.values()].sort((a, b) => byPath(repoPath(a, ""), repoPath(b, "")));
@@ -1091,23 +1103,23 @@ function repoPath(group, file) {
   return group.dir === "" ? file : `${group.dir}/${file}`;
 }
 function packageManager(root) {
-  if ((0, import_node_fs12.existsSync)(import_node_path12.default.join(root, "pnpm-lock.yaml"))) return "pnpm";
-  if ((0, import_node_fs12.existsSync)(import_node_path12.default.join(root, "yarn.lock"))) return "yarn";
+  if ((0, import_node_fs12.existsSync)(import_node_path13.default.join(root, "pnpm-lock.yaml"))) return "pnpm";
+  if ((0, import_node_fs12.existsSync)(import_node_path13.default.join(root, "yarn.lock"))) return "yarn";
   return "npm";
 }
 function step(argv, meaning = argv) {
-  return { argv, label: meaning.map((p) => import_node_path12.default.isAbsolute(p) ? import_node_path12.default.basename(p) : p).join(" ") };
+  return { argv, label: meaning.map((p) => import_node_path13.default.isAbsolute(p) ? import_node_path13.default.basename(p) : p).join(" ") };
 }
 function readPackage(dir) {
   try {
-    return JSON.parse((0, import_node_fs12.readFileSync)(import_node_path12.default.join(dir, "package.json"), "utf8"));
+    return JSON.parse((0, import_node_fs12.readFileSync)(import_node_path13.default.join(dir, "package.json"), "utf8"));
   } catch {
     return {};
   }
 }
 function resolvesFrom(dir, request) {
   try {
-    (0, import_node_module.createRequire)(import_node_path12.default.join(dir, "package.json")).resolve(request);
+    (0, import_node_module.createRequire)(import_node_path13.default.join(dir, "package.json")).resolve(request);
     return true;
   } catch {
     return false;
@@ -1158,7 +1170,7 @@ function nodePlan(groupDir, pm) {
 }
 function pythonInterpreter(groupDir) {
   for (const venv of [".venv", "venv"]) {
-    const py = import_node_path12.default.join(groupDir, venv, "bin", "python");
+    const py = import_node_path13.default.join(groupDir, venv, "bin", "python");
     if ((0, import_node_fs12.existsSync)(py)) return py;
   }
   return resolveOnPath("python3", process.env);
@@ -1202,23 +1214,23 @@ function pythonPlan(groupDir) {
   };
 }
 function coveragePlan(root, group, override) {
-  const dir = import_node_path12.default.join(root, group.dir);
+  const dir = import_node_path13.default.join(root, group.dir);
   const own = override !== null ? { steps: [{ argv: ["sh", "-c", override], label: override }] } : group.kind === "node" ? nodePlan(dir, packageManager(root)) : group.kind === "python" ? pythonPlan(dir) : { skip: "metrics runs coverage for JavaScript/TypeScript and Python only" };
   return "skip" in own ? own : { steps: own.steps, label: own.steps.map((s) => s.label).join(" && ") };
 }
 function findLcov(dir) {
   if (!(0, import_node_fs12.existsSync)(dir)) return false;
   return (0, import_node_fs12.readdirSync)(dir, { recursive: true, encoding: "utf8" }).some(
-    (f) => import_node_path12.default.basename(f) === "lcov.info"
+    (f) => import_node_path13.default.basename(f) === "lcov.info"
   );
 }
 function hasLcovReport(groupDir) {
-  return findLcov(import_node_path12.default.join(groupDir, "target", "coverage")) || findLcov(import_node_path12.default.join(groupDir, "coverage"));
+  return findLcov(import_node_path13.default.join(groupDir, "target", "coverage")) || findLcov(import_node_path13.default.join(groupDir, "coverage"));
 }
 function runCoverage(groupDir, plan) {
   for (const { argv, label } of plan.steps) {
     const [bin, ...args] = argv;
-    const resolved = import_node_path12.default.isAbsolute(bin) ? bin : resolveOnPath(bin, process.env);
+    const resolved = import_node_path13.default.isAbsolute(bin) ? bin : resolveOnPath(bin, process.env);
     if (resolved === null) return `${bin} is not on PATH`;
     const res = (0, import_node_child_process7.spawnSync)(resolved, args, { cwd: groupDir, stdio: "ignore" });
     throwIfInterrupted(res);
@@ -1232,7 +1244,7 @@ function runCoverage(groupDir, plan) {
 // src/lib/metrics/guard.ts
 var import_node_crypto2 = require("node:crypto");
 var import_node_fs13 = require("node:fs");
-var import_node_path13 = __toESM(require("node:path"), 1);
+var import_node_path14 = __toESM(require("node:path"), 1);
 
 // scripts/lib/metrics-artifacts.mjs
 var METRICS_DIRS = [
@@ -1282,7 +1294,7 @@ function fingerprint(file) {
 }
 function readManifest(stash) {
   try {
-    return (0, import_node_fs13.readFileSync)(import_node_path13.default.join(stash, "manifest"), "utf8").split("\n").filter(Boolean).map((l) => l.replace("	", " \u2192 "));
+    return (0, import_node_fs13.readFileSync)(import_node_path14.default.join(stash, "manifest"), "utf8").split("\n").filter(Boolean).map((l) => l.replace("	", " \u2192 "));
   } catch {
     return [];
   }
@@ -1306,7 +1318,7 @@ ${held.map((h) => `  ${h}`).join("\n")}` : `It holds: ${entries.length > 0 ? ent
 }
 function withArtifactGuard(root, dirs, fn) {
   const gitDir = gitChecked(root, ["rev-parse", "--absolute-git-dir"]).stdout.trim();
-  const stash = import_node_path13.default.join(gitDir, STASH_NAME);
+  const stash = import_node_path14.default.join(gitDir, STASH_NAME);
   claimStash(stash);
   const releaseSignals = holdStopSignals();
   const unrestored = [];
@@ -1319,12 +1331,12 @@ function withArtifactGuard(root, dirs, fn) {
 }
 function guarded(root, dirs, stash, unrestored, fn) {
   const before = statusEntries(root);
-  const sums = new Map(before.map((e) => [e.path, fingerprint(import_node_path13.default.join(root, e.path))]));
-  const unique = [...new Set(dirs.map((d) => import_node_path13.default.resolve(root, d)))];
+  const sums = new Map(before.map((e) => [e.path, fingerprint(import_node_path14.default.join(root, e.path))]));
+  const unique = [...new Set(dirs.map((d) => import_node_path14.default.resolve(root, d)))];
   const existed = new Set(
-    unique.flatMap((d) => ARTIFACTS.map((rel) => import_node_path13.default.join(d, rel))).filter(present)
+    unique.flatMap((d) => ARTIFACTS.map((rel) => import_node_path14.default.join(d, rel))).filter(present)
   );
-  const hadTarget = new Map(unique.map((d) => [d, present(import_node_path13.default.join(d, "target"))]));
+  const hadTarget = new Map(unique.map((d) => [d, present(import_node_path14.default.join(d, "target"))]));
   const moved = [];
   const notRemoved = [];
   const remove = (p) => {
@@ -1337,8 +1349,8 @@ function guarded(root, dirs, stash, unrestored, fn) {
   let outcome;
   try {
     for (const p of existed) {
-      const aside = import_node_path13.default.join(stash, String(moved.length));
-      (0, import_node_fs13.appendFileSync)(import_node_path13.default.join(stash, "manifest"), `${moved.length}	${p}
+      const aside = import_node_path14.default.join(stash, String(moved.length));
+      (0, import_node_fs13.appendFileSync)(import_node_path14.default.join(stash, "manifest"), `${moved.length}	${p}
 `);
       (0, import_node_fs13.renameSync)(p, aside);
       moved.push([p, aside]);
@@ -1350,14 +1362,14 @@ function guarded(root, dirs, stash, unrestored, fn) {
     const restoring = new Set(moved.map(([p]) => p));
     for (const dir of unique) {
       for (const rel of ARTIFACTS) {
-        const p = import_node_path13.default.join(dir, rel);
+        const p = import_node_path14.default.join(dir, rel);
         if (!existed.has(p) || restoring.has(p)) remove(p);
       }
-      if (!hadTarget.get(dir)) remove(import_node_path13.default.join(dir, "target"));
+      if (!hadTarget.get(dir)) remove(import_node_path14.default.join(dir, "target"));
     }
     for (const [p, aside] of moved) {
       try {
-        (0, import_node_fs13.mkdirSync)(import_node_path13.default.dirname(p), { recursive: true });
+        (0, import_node_fs13.mkdirSync)(import_node_path14.default.dirname(p), { recursive: true });
         (0, import_node_fs13.renameSync)(aside, p);
       } catch (err) {
         unrestored.push(`${p} (left at ${aside}: ${err.message})`);
@@ -1367,7 +1379,7 @@ function guarded(root, dirs, stash, unrestored, fn) {
   const after = statusEntries(root);
   const beforeLines = new Set(before.map((e) => e.line));
   const afterLines = new Set(after.map((e) => e.line));
-  const changedInPlace = before.filter((e) => afterLines.has(e.line)).filter((e) => fingerprint(import_node_path13.default.join(root, e.path)) !== sums.get(e.path)).map((e) => `${e.line} (content changed during the run)`);
+  const changedInPlace = before.filter((e) => afterLines.has(e.line)).filter((e) => fingerprint(import_node_path14.default.join(root, e.path)) !== sums.get(e.path)).map((e) => `${e.line} (content changed during the run)`);
   const leftovers = [
     ...after.filter((e) => !beforeLines.has(e.line)).map((e) => e.line),
     ...before.filter((e) => !afterLines.has(e.line)).map((e) => e.line),
@@ -1390,18 +1402,18 @@ ${unrestored.join("\n")}`;
 // src/lib/metrics/mutator.ts
 var import_node_fs14 = require("node:fs");
 var import_node_os7 = __toESM(require("node:os"), 1);
-var import_node_path14 = __toESM(require("node:path"), 1);
+var import_node_path15 = __toESM(require("node:path"), 1);
 var siteKey = (s) => `${s.file}:${s.line}`;
 function lineAt(dir, file, byte) {
-  const buf = (0, import_node_fs14.readFileSync)(import_node_path14.default.join(dir, file));
+  const buf = (0, import_node_fs14.readFileSync)(import_node_path15.default.join(dir, file));
   let line = 1;
   for (let i = 0; i < byte && i < buf.length; i++) if (buf[i] === 10) line++;
   return line;
 }
 function snapshots(dir) {
-  const root = import_node_path14.default.join(dir, ".metrics", "mutate");
+  const root = import_node_path15.default.join(dir, ".metrics", "mutate");
   if (!(0, import_node_fs14.existsSync)(root)) return [];
-  return (0, import_node_fs14.readdirSync)(root, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".edn")).map((f) => import_node_path14.default.join(root, f));
+  return (0, import_node_fs14.readdirSync)(root, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".edn")).map((f) => import_node_path15.default.join(root, f));
 }
 var SCAN_HEADER = /^Scan: (\d+) mutation sites in (.+)$/;
 var SCAN_SITE = /^[* ] (.+?):(\d+) /;
@@ -1443,7 +1455,7 @@ ${tail}`);
   return sites;
 }
 function scanSites(tool, dir, handed2, lines2) {
-  const files = handed2.filter((f) => !(0, import_node_fs14.lstatSync)(import_node_path14.default.join(dir, f)).isSymbolicLink());
+  const files = handed2.filter((f) => !(0, import_node_fs14.lstatSync)(import_node_path15.default.join(dir, f)).isSymbolicLink());
   if (files.length === 0 || lines2.length === 0) return [];
   const run = runTool(tool, [
     "--root",
@@ -1546,20 +1558,20 @@ function runCost(scanned, selected, maxWorkers, cores) {
 }
 
 // src/lib/metrics/overlay.ts
-var import_node_path16 = __toESM(require("node:path"), 1);
+var import_node_path17 = __toESM(require("node:path"), 1);
 
 // src/lib/plugin-root.ts
 var import_node_fs15 = require("node:fs");
-var import_node_path15 = require("node:path");
+var import_node_path16 = require("node:path");
 function pluginRoot() {
-  return (0, import_node_path15.dirname)((0, import_node_path15.dirname)((0, import_node_fs15.realpathSync)(process.argv[1])));
+  return (0, import_node_path16.dirname)((0, import_node_path16.dirname)((0, import_node_fs15.realpathSync)(process.argv[1])));
 }
 
 // src/lib/metrics/overlay.ts
 var OVERLAY_CHECK_RUNS = 2;
 var OVERLAY_VERDICTS = { baseline: ["pass", "fail"], canary: ["pass", "fail"] };
 function checkFile(tool, dir, file, testCommand) {
-  const script = import_node_path16.default.join(pluginRoot(), "src", "lib", "metrics", "overlay-check.py");
+  const script = import_node_path17.default.join(pluginRoot(), "src", "lib", "metrics", "overlay-check.py");
   const run = runToolPython(tool, [script, dir, file, testCommand ?? ""]);
   const verdict = run.status === 0 ? parseVerdict(run.stdout) : null;
   if (verdict === null) {
@@ -1588,7 +1600,7 @@ function parseVerdict(stdout) {
 }
 
 // src/lib/metrics/select.ts
-var import_node_path17 = __toESM(require("node:path"), 1);
+var import_node_path18 = __toESM(require("node:path"), 1);
 function inGroup(group, body) {
   try {
     return body();
@@ -1606,7 +1618,7 @@ function selectSites(tool, root, groups, changed, maxMutants, check) {
     );
     const { scanned, onChanged } = inGroup(
       group,
-      () => scanChanged(tool, import_node_path17.default.join(root, group.dir), own)
+      () => scanChanged(tool, import_node_path18.default.join(root, group.dir), own)
     );
     scans.set(group, scanned);
     return onChanged.map((site) => ({ group, at: repoPath(group, site.file), site }));
@@ -1680,7 +1692,7 @@ function measureCoverage(root, group, override) {
   if ("skip" in plan) {
     return { gap: plan.skip, how: `complexity only: ${plan.skip}`, command: null };
   }
-  const gap = runCoverage(import_node_path18.default.join(root, group.dir), plan);
+  const gap = runCoverage(import_node_path19.default.join(root, group.dir), plan);
   return {
     gap,
     how: gap === null ? `coverage: ${plan.label}` : `complexity only: ${gap}`,
@@ -1697,8 +1709,8 @@ function beforeRun(tool, root, base, groups) {
   return withSnapshot(root, base, (snap) => {
     const out = /* @__PURE__ */ new Map();
     for (const group of groups) {
-      const dir = import_node_path18.default.join(snap, group.dir);
-      const files = group.files.filter((f) => (0, import_node_fs16.existsSync)(import_node_path18.default.join(dir, f)));
+      const dir = import_node_path19.default.join(snap, group.dir);
+      const files = group.files.filter((f) => (0, import_node_fs16.existsSync)(import_node_path19.default.join(dir, f)));
       const entries = files.length > 0 ? runCrapper(tool, dir, files, false) : [];
       out.set(group, beforeComplexity(entries));
     }
@@ -1706,7 +1718,7 @@ function beforeRun(tool, root, base, groups) {
   });
 }
 function crapperGroup(tool, root, base, group, before, coverageGap) {
-  const dir = import_node_path18.default.join(root, group.dir);
+  const dir = import_node_path19.default.join(root, group.dir);
   const after = runCrapper(tool, dir, group.files, coverageGap === null);
   const spans = functionSpans(tool, dir, group.files);
   const hits = judge(
@@ -1770,7 +1782,7 @@ ${problems.join("\n")}`);
     process.exitCode = code;
   }
   facts.push(exitLine(code), "");
-  (0, import_node_fs16.mkdirSync)(import_node_path18.default.dirname(file), { recursive: true });
+  (0, import_node_fs16.mkdirSync)(import_node_path19.default.dirname(file), { recursive: true });
   (0, import_node_fs16.writeFileSync)(file, facts.join("\n"));
 }
 function loadTools() {
@@ -1794,7 +1806,7 @@ function auditMutator(root) {
     const testCommand = group.kind === "node" ? `${pm} test` : null;
     const outcomes = runMutator(
       tool,
-      import_node_path18.default.join(root, group.dir),
+      import_node_path19.default.join(root, group.dir),
       group.files,
       coverage.gap === null,
       {
@@ -1844,14 +1856,14 @@ function unitMutator(root, groups, changed, opts) {
       groups,
       changed,
       opts.maxMutants,
-      (group, file) => checkFile(tool, import_node_path18.default.join(root, group.dir), file, testCommandOf(group))
+      (group, file) => checkFile(tool, import_node_path19.default.join(root, group.dir), file, testCommandOf(group))
     );
     return (group, coverage) => {
       const sel = selection.get(group);
       const testCommand = testCommandOf(group);
       const { outcomes, executedPerFile } = runSelected(
         tool,
-        import_node_path18.default.join(root, group.dir),
+        import_node_path19.default.join(root, group.dir),
         sel.selected,
         coverage.gap === null,
         { testCommand, maxWorkers: opts.maxWorkers }
@@ -1884,7 +1896,7 @@ function scopeGroups(groups, opts) {
   const names = (gs) => [...new Set(gs.map((g) => onlyName(g.dir)))];
   let scoped = groups;
   if (opts.only !== null) {
-    const dir = import_node_path18.default.posix.normalize(opts.only).replace(/^\.\/|\/$/g, "");
+    const dir = import_node_path19.default.posix.normalize(opts.only).replace(/^\.\/|\/$/g, "");
     scoped = groups.filter((g) => g.dir === (dir === "." ? "" : dir));
     if (scoped.length === 0) {
       const known = names(groups);
@@ -1998,7 +2010,7 @@ ${DRYER_SCOPE_NOTE}`;
   );
   const only = opts.only === null ? "" : ` \xB7 Only: ${opts.only}`;
   writeFacts(
-    import_node_path18.default.resolve(cwd, out),
+    import_node_path19.default.resolve(cwd, out),
     `Base: ${baseRef} (branch point ${base.slice(0, 7)}) \xB7 Head: ${head.slice(0, 7)} \xB7 Changed source files: ${changed.length}${only}`,
     [
       dryer,
@@ -2009,20 +2021,20 @@ ${DRYER_SCOPE_NOTE}`;
   );
 }
 function copyFrom(dir, rel, to) {
-  (0, import_node_fs16.mkdirSync)(import_node_path18.default.dirname(to), { recursive: true });
-  (0, import_node_fs16.copyFileSync)(import_node_path18.default.join(dir, rel), to);
+  (0, import_node_fs16.mkdirSync)(import_node_path19.default.dirname(to), { recursive: true });
+  (0, import_node_fs16.copyFileSync)(import_node_path19.default.join(dir, rel), to);
 }
 async function runAudit(cwd, out, runTests) {
   const root = getRepoRoot(cwd);
   const head = headOf(root);
   const tools = loadTools();
-  const outDir = import_node_path18.default.resolve(cwd, out);
+  const outDir = import_node_path19.default.resolve(cwd, out);
   (0, import_node_fs16.mkdirSync)(outDir, { recursive: true });
   const dryer = section("dryer", tools.dryer, (tool) => {
     const pairs = withSnapshot(root, head, (dir) => {
       const found = runDryer(tool, dir);
-      if ((0, import_node_fs16.existsSync)(import_node_path18.default.join(dir, ".metrics/dry.edn"))) {
-        copyFrom(dir, ".metrics/dry.edn", import_node_path18.default.join(outDir, "dry.edn"));
+      if ((0, import_node_fs16.existsSync)(import_node_path19.default.join(dir, ".metrics/dry.edn"))) {
+        copyFrom(dir, ".metrics/dry.edn", import_node_path19.default.join(outDir, "dry.edn"));
       }
       return found;
     });
@@ -2036,7 +2048,7 @@ ${DRYER_SCOPE_NOTE}`;
     tools,
     null,
     (tool) => (group, gap) => {
-      const dir = import_node_path18.default.join(root, group.dir);
+      const dir = import_node_path19.default.join(root, group.dir);
       return renderOverBar(runCrapper(tool, dir, group.files, gap === null), {
         spans: functionSpans(tool, dir, group.files),
         where: (s) => `${repoPath(group, s.file)}:${s.start}`
@@ -2049,7 +2061,7 @@ ${DRYER_SCOPE_NOTE}`;
       tool,
       () => withSnapshot(root, head, (dir) => {
         const entries = runCrapper(tool, dir, [], false);
-        copyFrom(dir, ".metrics/crap.edn", import_node_path18.default.join(outDir, "crap.edn"));
+        copyFrom(dir, ".metrics/crap.edn", import_node_path19.default.join(outDir, "crap.edn"));
         return renderOverBar(entries);
       })
     );
@@ -2065,7 +2077,7 @@ ${complexity}`];
     () => phase?.mutator ?? "skipped: runs only with --run-tests (it runs the test suite once per mutant)"
   );
   writeFacts(
-    import_node_path18.default.join(outDir, "metrics.md"),
+    import_node_path19.default.join(outDir, "metrics.md"),
     `Audit of ${head.slice(0, 7)} (tracked files)${runTests ? " \xB7 with --run-tests" : ""}`,
     [dryer, crapper, mutator],
     phase?.problems ?? []
@@ -2115,17 +2127,17 @@ async function dispatch(cwd, options) {
 
 // src/commands/review.ts
 var import_node_fs18 = require("node:fs");
-var import_node_path20 = require("node:path");
+var import_node_path21 = require("node:path");
 
 // src/lib/review-modes.ts
 var import_node_fs17 = require("node:fs");
-var import_node_path19 = require("node:path");
+var import_node_path20 = require("node:path");
 var PER_DIFF = [
   { file: "review-rubric.md", heading: "Review standard" },
   { file: "red-green.md", heading: "Test standard (`references/red-green.md`)" }
 ];
 function loadReference(file) {
-  const refPath = (0, import_node_path19.join)(pluginRoot(), "references", file);
+  const refPath = (0, import_node_path20.join)(pluginRoot(), "references", file);
   let text;
   try {
     text = (0, import_node_fs17.readFileSync)(refPath, "utf8");
@@ -2142,7 +2154,7 @@ function cutSection(file, text, title) {
   const start = lines2.indexOf(`## ${title}`);
   if (start === -1) {
     throw new Error(
-      `Review reference ${(0, import_node_path19.join)(pluginRoot(), "references", file)} has no \`## ${title}\` section. Reinstall the harry plugin.`
+      `Review reference ${(0, import_node_path20.join)(pluginRoot(), "references", file)} has no \`## ${title}\` section. Reinstall the harry plugin.`
     );
   }
   const end = lines2.findIndex((line, i) => i > start && /^#{1,2} /.test(line));
@@ -2319,7 +2331,7 @@ var REVIEW_WRITTEN = "Review written to";
 function resolveOutputDir(repoRoot) {
   const branch = getBranchOrShortSha(repoRoot);
   const local = getStoreDir(repoRoot);
-  const dir = (0, import_node_fs18.existsSync)(local) && (0, import_node_fs18.statSync)(local).isDirectory() ? unitTmpDir(local, branch) : (0, import_node_path20.join)(resolveStateDir(repoRoot), "reviews", branch);
+  const dir = (0, import_node_fs18.existsSync)(local) && (0, import_node_fs18.statSync)(local).isDirectory() ? unitTmpDir(local, branch) : (0, import_node_path21.join)(resolveStateDir(repoRoot), "reviews", branch);
   ensureDir(dir);
   return dir;
 }
@@ -2430,17 +2442,17 @@ async function runSetup(options = {}) {
 
 // src/commands/store.ts
 var import_node_fs19 = require("node:fs");
-var import_node_path21 = require("node:path");
+var import_node_path22 = require("node:path");
 function runStore(cwd) {
   const store = getStoreDir(cwd);
-  const index = (0, import_node_path21.join)(store, "INDEX.md");
-  const items = (0, import_node_path21.join)(store, "items");
+  const index = (0, import_node_path22.join)(store, "INDEX.md");
+  const items = (0, import_node_path22.join)(store, "items");
   const itemFiles = (0, import_node_fs19.existsSync)(items) ? (0, import_node_fs19.readdirSync)(items, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name).sort() : [];
   console.log(
     [
       `store: ${store}${(0, import_node_fs19.existsSync)(store) ? "" : " (missing)"}`,
       `index: ${(0, import_node_fs19.existsSync)(index) ? index : "missing"}`,
-      ...itemFiles.map((name) => `item: ${(0, import_node_path21.join)(items, name)}`)
+      ...itemFiles.map((name) => `item: ${(0, import_node_path22.join)(items, name)}`)
     ].join("\n")
   );
 }

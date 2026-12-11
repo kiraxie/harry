@@ -20,6 +20,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { isolatedSpawn } from "./load-script.ts";
 import { WORKING_FILES } from "./prose-dirs.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -39,9 +40,10 @@ for (const c of SYMLINKED_RUNS) {
     const dir = mkdtempSync(path.join(os.tmpdir(), "harry-script-entry-"));
     try {
       symlinkSync(path.join(repoRoot, "scripts"), path.join(dir, "scripts"));
+      const iso = isolatedSpawn({ home: dir, config: path.join(dir, ".claude"), cwd: dir });
       const r = spawnSync(process.execPath, [path.join(dir, "scripts", c.script), ...c.args(dir)], {
         encoding: "utf8",
-        env: { ...process.env, HOME: dir, HARRY_GLOBAL: path.join(dir, ".claude", "CLAUDE.md") },
+        ...iso,
       });
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, c.stdout);
@@ -71,11 +73,7 @@ for (const [script, args] of [
         ["--import", AS_NODE_25, path.join(repoRoot, "scripts", script), ...args(dir)],
         {
           encoding: "utf8",
-          env: {
-            ...process.env,
-            HOME: dir,
-            HARRY_GLOBAL: path.join(dir, ".claude", "CLAUDE.md"),
-          },
+          ...isolatedSpawn({ home: dir, config: path.join(dir, ".claude"), cwd: dir }),
         },
       );
       assert.equal(r.status, 1, r.stderr);
@@ -188,4 +186,42 @@ test("a test reaches a shipped CLI only by type, and a guarded script only throu
     ],
     "loadScript serves only the repo-local guarded scripts",
   );
+});
+
+/** Tests that reach the installer or tools module without isolate/isolatedSpawn, each with why. */
+const UNISOLATED: { file: string; why: string }[] = [
+  {
+    file: "tests/metrics-real-tools.test.ts",
+    why: "reads the real tools dir on purpose to find an installed mutator, and writes nothing there",
+  },
+  {
+    file: "tests/harry-dir-contract.test.ts",
+    why: "builds a stripped env per matrix case, with HOME and cwd under its own scratch dir, because it must set CLAUDE_CONFIG_DIR relative and empty",
+  },
+];
+const INSTALLER = ["tests/../scripts/lib/install-laws.mjs", "tests/../scripts/lib/tools.mjs"].map(
+  (p) => path.posix.normalize(p),
+);
+const SPAWNS_INSTALL = /["'](?:\.\.\/scripts\/)?install\.mjs["']/;
+const ISOLATED = /\bfrom\s*["']\.\/load-script\.ts["']/;
+
+test("a test that reaches the installer or the tools module runs isolated through tests/load-script.ts", () => {
+  for (const { why } of UNISOLATED) assert.ok(why.trim().length > 0);
+  const exempt = new Set(UNISOLATED.map((e) => e.file));
+  const reaching: string[] = [];
+  const wrong: string[] = [];
+  for (const rel of WORKING_FILES.filter((r) => /^tests\/[^/]+\.ts$/.test(r))) {
+    const text = read(rel);
+    const imports = [...text.matchAll(SPECIFIER)].some((m) => {
+      const target = path.posix.normalize(path.posix.join("tests", m[1] as string));
+      const before = text.slice(0, m.index);
+      return INSTALLER.includes(target) && IMPORTED.test(before) && !TYPE_ONLY.test(before);
+    });
+    if (!imports && !SPAWNS_INSTALL.test(text)) continue;
+    reaching.push(rel);
+    if (!exempt.has(rel) && !ISOLATED.test(text)) wrong.push(rel);
+  }
+  assert.deepEqual(wrong, [], "import isolate or isolatedSpawn from tests/load-script.ts");
+  for (const file of exempt)
+    assert.ok(reaching.includes(file), `${file} is exempt but reaches neither`);
 });

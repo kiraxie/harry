@@ -540,3 +540,33 @@ test("a tracked symlink is not handed to mutator's scan", () => {
     plan.stdout,
   );
 });
+
+for (const [name, configDir] of [
+  ["CLAUDE_CONFIG_DIR set", (base: string) => path.join(base, ".claude")],
+  ["CLAUDE_CONFIG_DIR unset", () => undefined],
+  [
+    "CLAUDE_CONFIG_DIR relative to where metrics starts",
+    (base: string, repo: string) => path.relative(repo, path.join(base, ".claude")),
+  ],
+] as const) {
+  test(`metrics finds each tool under harry's config root (${name})`, () => {
+    const repo = makeRepo(
+      { "src/a.ts": "export const a = 1;\n" },
+      { "src/b.ts": "export const b = 2;\n" },
+    );
+    const home = tempDir("harry-metrics-home-");
+    const base = configDir(home, repo) === undefined ? home : path.join(repo, "cfg");
+    writeFileSync(path.join(repo, ".git", "info", "exclude"), "cfg/\n");
+    const commit = installStub(base, "dryer", DRYER_ALL_PAIRS);
+
+    const run = runMetrics(repo, home, {
+      binDir: fakeBin(),
+      env: { CLAUDE_CONFIG_DIR: configDir(base, repo) },
+    });
+
+    assert.equal(run.status, 0, run.stderr);
+    const dryer = toolSection(run.facts, "dryer");
+    assert.ok(dryer.startsWith(` (${commit.slice(0, 7)})`), run.facts);
+    assert.match(dryer, /src\/a\.ts:1-9 .* src\/b\.ts:1-9/, "the stub ran and its pair was read");
+  });
+}

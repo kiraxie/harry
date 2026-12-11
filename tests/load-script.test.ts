@@ -15,17 +15,17 @@ import { loadScript } from "./load-script.ts";
 
 interface Seen {
   home: string | undefined;
-  global: string | undefined;
+  config: string | undefined;
   cwd: string;
 }
 
-/** Writes a probe module that records HOME, HARRY_GLOBAL and cwd on globalThis when imported. */
+/** Writes a probe module that records HOME, CLAUDE_CONFIG_DIR and cwd on globalThis when imported. */
 function probe(key: string, body = ""): { url: string; done: () => void } {
   const dir = mkdtempSync(path.join(os.tmpdir(), "harry-load-probe-"));
   const file = path.join(dir, "probe.mjs");
   writeFileSync(
     file,
-    `globalThis[${JSON.stringify(key)}] = { home: process.env.HOME, global: process.env.HARRY_GLOBAL, cwd: process.cwd() };\n${body}`,
+    `globalThis[${JSON.stringify(key)}] = { home: process.env.HOME, config: process.env.CLAUDE_CONFIG_DIR, cwd: process.cwd() };\n${body}`,
   );
   return {
     url: pathToFileURL(file).href,
@@ -35,7 +35,7 @@ function probe(key: string, body = ""): { url: string; done: () => void } {
 
 const seen = (key: string): Seen => (globalThis as Record<string, unknown>)[key] as Seen;
 
-test("loadScript points HOME, HARRY_GLOBAL and cwd at one fresh temp dir while the script loads", async () => {
+test("loadScript points HOME, CLAUDE_CONFIG_DIR and cwd at one fresh temp dir while the script loads", async () => {
   const before = { home: process.env.HOME, cwd: process.cwd() };
   const p = probe("loadScriptSeen1");
   try {
@@ -44,7 +44,7 @@ test("loadScript points HOME, HARRY_GLOBAL and cwd at one fresh temp dir while t
     assert.ok(s.home, "HOME was unset during the load");
     assert.notEqual(s.home, before.home);
     assert.equal(s.cwd, s.home, "cwd is the same temp dir as HOME");
-    assert.equal(s.global, path.join(s.home, ".claude", "CLAUDE.md"));
+    assert.equal(s.config, path.join(s.home, ".claude"));
     assert.ok(s.home.startsWith(realpathSync(os.tmpdir())), s.home);
     assert.ok(!existsSync(s.home), "the temp dir is removed after the load");
   } finally {
@@ -52,25 +52,33 @@ test("loadScript points HOME, HARRY_GLOBAL and cwd at one fresh temp dir while t
   }
 });
 
-test("loadScript restores HOME, HARRY_GLOBAL and cwd after the load, an unset one left unset", async () => {
-  const saved = { home: process.env.HOME, global: process.env.HARRY_GLOBAL, cwd: process.cwd() };
-  delete process.env.HARRY_GLOBAL;
+test("loadScript restores HOME, CLAUDE_CONFIG_DIR and cwd after the load, an unset one left unset", async () => {
+  const saved = {
+    home: process.env.HOME,
+    config: process.env.CLAUDE_CONFIG_DIR,
+    cwd: process.cwd(),
+  };
+  delete process.env.CLAUDE_CONFIG_DIR;
   const p = probe("loadScriptSeen2");
   try {
     await loadScript(() => import(p.url));
     assert.equal(process.env.HOME, saved.home);
-    assert.ok(!("HARRY_GLOBAL" in process.env), "an unset HARRY_GLOBAL is left unset");
+    assert.ok(!("CLAUDE_CONFIG_DIR" in process.env), "an unset CLAUDE_CONFIG_DIR is left unset");
     assert.equal(process.cwd(), saved.cwd);
   } finally {
-    if (saved.global === undefined) delete process.env.HARRY_GLOBAL;
-    else process.env.HARRY_GLOBAL = saved.global;
+    if (saved.config === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved.config;
     p.done();
   }
 });
 
 test("loadScript restores and cleans up when the load throws", async () => {
-  const saved = { home: process.env.HOME, global: process.env.HARRY_GLOBAL, cwd: process.cwd() };
-  process.env.HARRY_GLOBAL = "/outer/CLAUDE.md";
+  const saved = {
+    home: process.env.HOME,
+    config: process.env.CLAUDE_CONFIG_DIR,
+    cwd: process.cwd(),
+  };
+  process.env.CLAUDE_CONFIG_DIR = "/outer/config";
   const p = probe("loadScriptSeen3", 'throw new Error("probe failed to load");\n');
   try {
     await assert.rejects(
@@ -80,11 +88,11 @@ test("loadScript restores and cleans up when the load throws", async () => {
     const s = seen("loadScriptSeen3");
     assert.ok(s.home && !existsSync(s.home), "the temp dir is removed after a failed load");
     assert.equal(process.env.HOME, saved.home);
-    assert.equal(process.env.HARRY_GLOBAL, "/outer/CLAUDE.md");
+    assert.equal(process.env.CLAUDE_CONFIG_DIR, "/outer/config");
     assert.equal(process.cwd(), saved.cwd);
   } finally {
-    if (saved.global === undefined) delete process.env.HARRY_GLOBAL;
-    else process.env.HARRY_GLOBAL = saved.global;
+    if (saved.config === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = saved.config;
     p.done();
   }
 });

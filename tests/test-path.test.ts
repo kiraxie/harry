@@ -59,6 +59,16 @@ test("test-path.mts prints PATH without the HOME's hooks dir", () => {
   assert.equal(r.stdout, "/usr/bin:/bin");
 });
 
+test("test-path.mts also drops the account home's hooks dir when HOME points elsewhere", () => {
+  const account = path.join(os.userInfo().homedir, ".claude", "hooks", "bin");
+  const r = spawnSync(process.execPath, [SCRIPT], {
+    encoding: "utf8",
+    env: { HOME: "/h", PATH: `${account}:/usr/bin:/bin` },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, "/usr/bin:/bin");
+});
+
 test("the test script runs a test's git without the wrapper that is first on PATH", (t) => {
   const home = mkdtempSync(path.join(os.tmpdir(), "harry-test-path-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));

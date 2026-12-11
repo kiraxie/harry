@@ -4,7 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -22,6 +22,8 @@ import test from "node:test";
 import { PINNED_TOOLS, syncTools, toolReadiness } from "../scripts/lib/tools.mjs";
 import { SCHEDULE_READ_AT } from "../src/lib/metrics/mutator.ts";
 import { findTool, isMissing, TOOL_NAMES, type ToolName } from "../src/lib/metrics/tools.ts";
+import { isolate, isolatedSpawn } from "./load-script.ts";
+import { fixtureGit as git, mirrorEnv } from "./tool-mirror.ts";
 
 const INSTALL = path.resolve(import.meta.dirname, "../scripts/install.mjs");
 
@@ -34,14 +36,6 @@ function tempDir(prefix: string): string {
   const d = realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix)));
   cleanup.push(d);
   return d;
-}
-
-function git(cwd: string, args: string[]): string {
-  return execFileSync("git", ["-c", "user.email=t@e", "-c", "user.name=t", ...args], {
-    cwd,
-    encoding: "utf8",
-    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
-  }).trim();
 }
 
 interface Source {
@@ -117,15 +111,19 @@ function sources(launcherBody = BUILDS_VENV): Source[] {
 const asTools = (s: Source[]) =>
   s.map(({ name, url, pin }) => ({ name, dist: name, url, commit: pin }));
 
-/** Runs `fn` with HOME at a fresh temp dir; returns the tools dir sync writes to there. */
-function inHome<T>(fn: (dir: string) => T, home = tempDir("harry-tools-home-")): T {
-  const prev = process.env.HOME;
-  process.env.HOME = home;
+/** Runs `fn` isolated in a fresh temp HOME; returns the tools dir sync writes to there. */
+function inHome<T>(fn: (dir: string) => T, home = tempDir("harry-tools-home-"), cwd = home): T {
+  const restore = isolate({ home, config: path.join(home, ".claude"), cwd });
   try {
     return fn(path.join(home, ".claude", "harry", "tools"));
   } finally {
-    process.env.HOME = prev;
+    restore();
   }
+}
+
+function installEnv(home: string, extra: NodeJS.ProcessEnv = {}) {
+  const iso = isolatedSpawn({ home, config: path.join(home, ".claude"), cwd: home });
+  return { encoding: "utf8" as const, env: { ...iso.env, ...extra }, cwd: iso.cwd };
 }
 
 test("a fresh sync leaves each tool at its pin, already run once", () => {
@@ -373,17 +371,11 @@ test("install.mjs --tools prints its full report and exits 1 when a tool failed"
   const home = tempDir("harry-tools-cli-home-");
   const mirror = tempDir("harry-tools-mirror-");
   for (const s of sources()) git(mirror, ["clone", "-q", "--bare", s.url, `${s.name}.git`]);
-  const res = spawnSync(process.execPath, [INSTALL, "--tools"], {
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      HOME: home,
-      HARRY_GLOBAL: path.join(home, ".claude", "CLAUDE.md"),
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: `url.${mirror}/.insteadOf`,
-      GIT_CONFIG_VALUE_0: "https://github.com/unclebob/",
-    },
-  });
+  const res = spawnSync(
+    process.execPath,
+    [INSTALL, "--tools"],
+    installEnv(home, mirrorEnv(mirror)),
+  );
 
   assert.equal(res.status, 1, res.stderr);
   const dir = path.join(home, ".claude", "harry", "tools");
@@ -408,10 +400,7 @@ test("install.mjs --tools exits 0 when every tool was left for its local changes
     writeFileSync(path.join(dir, s.name, "NEWS"), "my local patch\n");
   }
 
-  const res = spawnSync(process.execPath, [INSTALL, "--tools"], {
-    encoding: "utf8",
-    env: { ...process.env, HOME: home, HARRY_GLOBAL: path.join(home, ".claude", "CLAUDE.md") },
-  });
+  const res = spawnSync(process.execPath, [INSTALL, "--tools"], installEnv(home));
 
   assert.equal(res.status, 0, res.stderr);
   for (const name of ["crapper", "dryer", "mutator"]) {
@@ -433,17 +422,11 @@ test("install.mjs --tools exits 1 when one tool failed beside others left for lo
     writeFileSync(path.join(dir, s.name, "NEWS"), "my local patch\n");
   }
 
-  const res = spawnSync(process.execPath, [INSTALL, "--tools"], {
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      HOME: home,
-      HARRY_GLOBAL: path.join(home, ".claude", "CLAUDE.md"),
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: `url.${mirror}/.insteadOf`,
-      GIT_CONFIG_VALUE_0: "https://github.com/unclebob/",
-    },
-  });
+  const res = spawnSync(
+    process.execPath,
+    [INSTALL, "--tools"],
+    installEnv(home, mirrorEnv(mirror)),
+  );
 
   assert.match(res.stdout, /tool crapper: local changes/);
   assert.match(res.stdout, /tool dryer: local changes/);
@@ -457,24 +440,19 @@ test("sync never runs a git from a relative PATH entry, such as a repo's own ./g
   const marker = path.join(repo, "trap-ran");
   writeFileSync(path.join(repo, "git"), `#!/bin/sh\ntouch "${marker}"\nexit 1\n`);
   chmodSync(path.join(repo, "git"), 0o755);
-  const prev = { cwd: process.cwd(), PATH: process.env.PATH };
-  process.chdir(repo);
-  process.env.PATH = `.:${prev.PATH}`;
+  const prev = process.env.PATH;
+  process.env.PATH = `.:${prev}`;
   try {
-    inHome(() => syncTools({ tools: asTools(src) }));
+    inHome(() => syncTools({ tools: asTools(src) }), tempDir("harry-tools-home-"), repo);
   } finally {
-    process.chdir(prev.cwd);
-    process.env.PATH = prev.PATH;
+    process.env.PATH = prev;
   }
   assert.ok(!existsSync(marker), "the repo's ./git ran");
 });
 
 test("install.mjs without --tools never touches the tools dir", () => {
   const home = tempDir("harry-tools-cli-home-");
-  const res = spawnSync(process.execPath, [INSTALL], {
-    encoding: "utf8",
-    env: { ...process.env, HOME: home, HARRY_GLOBAL: path.join(home, ".claude", "CLAUDE.md") },
-  });
+  const res = spawnSync(process.execPath, [INSTALL], installEnv(home));
   assert.equal(res.status, 0, res.stderr);
   assert.ok(!existsSync(path.join(home, ".claude", "harry", "tools")));
 });
@@ -595,4 +573,28 @@ test("toolReadiness names the first missing piece, and finds the package by the 
     const want = c.want && { kind: c.want.kind, path: path.join(clone, c.want.path) };
     assert.deepEqual(toolReadiness(clone, c.tool ?? pin), want, c.name);
   }
+});
+
+test("a sync under a relative CLAUDE_CONFIG_DIR clones and first-runs each tool under the cwd", () => {
+  const src = sources();
+  const cwd = tempDir("harry-tools-cwd-");
+  const restore = isolate({
+    home: tempDir("harry-tools-home-"),
+    config: path.join("rel", "cfg"),
+    cwd,
+  });
+  let results: ReturnType<typeof syncTools>;
+  try {
+    results = syncTools({ tools: asTools(src) });
+  } finally {
+    restore();
+  }
+
+  assert.deepEqual(
+    results.map((r) => [r.name, r.outcome]),
+    src.map((s) => [s.name, "cloned"]),
+    JSON.stringify(results),
+  );
+  for (const s of src)
+    assert.ok(existsSync(path.join(cwd, "rel", "cfg", "harry", "tools", s.name, ".venv")), s.name);
 });

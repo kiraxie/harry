@@ -12,5 +12,6 @@ export function withoutWrapperDir(pathValue: string, home: string): string {
 }
 
 if (import.meta.main) {
-  process.stdout.write(withoutWrapperDir(process.env.PATH ?? "", os.homedir()));
+  const once = withoutWrapperDir(process.env.PATH ?? "", os.homedir());
+  process.stdout.write(withoutWrapperDir(once, os.userInfo().homedir));
 }

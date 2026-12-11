@@ -1,7 +1,8 @@
 /**
- * `companion metrics` end to end: the real CLI in temp git repos, with HOME
- * pointed at a temp dir so ~/.claude/harry/tools/<tool>/<tool> holds stub
- * tools that record their argv and write fixture snapshots.
+ * `companion metrics` end to end: the real CLI in temp git repos, with HOME at a
+ * temp dir and CLAUDE_CONFIG_DIR at its .claude, so <home>/.claude/harry/tools/<tool>/<tool>
+ * holds stub tools that record their argv and write fixture snapshots. A spawn that
+ * sets HOME alone finds the tools under the developer's own CLAUDE_CONFIG_DIR.
  *
  * The CLI path comes from process.argv[1], so it holds only when a test file is the
  * process entry.
@@ -85,7 +86,7 @@ export interface Run {
 export interface RunOptions {
   extra?: string[];
   binDir?: string;
-  env?: Record<string, string>;
+  env?: Record<string, string | undefined>;
   detached?: boolean;
 }
 
@@ -97,7 +98,13 @@ export function runMetrics(repo: string, home: string, opts: RunOptions = {}): R
   const options = {
     cwd: repo,
     encoding: "utf8" as const,
-    env: { ...process.env, HOME: home, PATH, ...opts.env },
+    env: {
+      ...process.env,
+      HOME: home,
+      CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+      PATH,
+      ...opts.env,
+    },
     detached: opts.detached ?? false,
   };
   const res = spawnSync(
@@ -401,7 +408,12 @@ export function runAudit(repo: string, home: string, binDir: string, extra: stri
   const res = spawnSync(process.execPath, [CLI, "metrics", "--audit", "--out", out, ...extra], {
     cwd: repo,
     encoding: "utf8",
-    env: { ...process.env, HOME: home, PATH: `${binDir}:${process.env.PATH}` },
+    env: {
+      ...process.env,
+      HOME: home,
+      CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+      PATH: `${binDir}:${process.env.PATH}`,
+    },
   });
   return { status: res.status, stderr: res.stderr, out };
 }
@@ -471,7 +483,13 @@ export function runPlan(
   return spawnSync(process.execPath, args, {
     cwd: repo,
     encoding: "utf8",
-    env: { ...process.env, HOME: home, PATH: `${binDir}:${process.env.PATH}`, ...env },
+    env: {
+      ...process.env,
+      HOME: home,
+      CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+      PATH: `${binDir}:${process.env.PATH}`,
+      ...env,
+    },
   });
 }
 
