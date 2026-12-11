@@ -22,6 +22,9 @@ agreed, being worked) → `done` (moved to `.local/archive/`, read-only).
 id: <slug>
 status: backlog        # backlog | active | done
 milestone: <slug>      # optional key — omit entirely if standalone
+priority: medium       # high | medium | low
+blocked-by: [<slug>]   # optional key — work items this one waits on
+waiting: <one line>    # optional key — an outside wait
 ---
 ```
 ```markdown
@@ -37,6 +40,26 @@ milestone: <slug>      # optional key — omit entirely if standalone
 
 Sections accumulate — never delete an earlier section when filling a later
 one (`## Notes` stays as history once `## Why / What` is written).
+
+Three frontmatter keys state a work item's priority and what it waits on; a reader takes
+them from the keys alone, never from `## Notes`. A milestone carries none of them.
+
+- `priority: high | medium | low`. A writer that creates a work item writes
+  `priority: medium` unless the user names another level. A work item with no `priority`
+  key reads as `medium`.
+- `blocked-by: [<slug>, ...]` — the work items this one waits on, written on the waiting
+  item only; no key records the reverse. A slug is cleared once the work item it names is
+  done: its file is in `.local/archive/`, or its `.local/INDEX.md` item line's status is
+  `done`; nothing is edited when that happens. A slug naming a milestone is never cleared,
+  archived or not. A slug that is not cleared keeps the item blocked. A reader reports three
+  kinds of it: a slug with no file in `.local/items/` or `.local/archive/`, a slug naming a
+  milestone, and a slug in a cycle — following `blocked-by` from that slug, through slugs
+  that are not cleared, leads back to that slug.
+- `waiting: <one line>` — an outside wait: a person, a date, an event. While the key is
+  there the item is blocked. It is removed by hand, or by a session on the user's word.
+
+When the user names a dependency on another item or an outside wait, the writer records it
+in `blocked-by` or `waiting`, not in `## Notes`.
 
 A `## Notes` entry a writer files in a backlog item — a new item's first, or one merged
 into a similar item — is one block per line: a `From <source> …:` line, then the quote
@@ -190,7 +213,9 @@ milestone edit.
 - **Backlog → active promotion**: brainstorming fills `## Why / What`,
   ending in its `### Acceptance criteria`, and sets `status: active` once the
   user approves the design and those criteria (its shape: **The item model**
-  above) — the file does not move, same path, updated frontmatter + sections.
+  above) — the file does not move, same path, updated frontmatter + sections. It keeps the
+  item's `priority`, `blocked-by` and `waiting` keys as they are unless the user changes
+  them.
 - **Active → done (archive)**: on finishing (wired into the finishing
   skill), set `status: done` and move `.local/items/<slug>.md` →
   `.local/archive/<slug>.md`.
