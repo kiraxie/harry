@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/secret-guard.mjs\"",
+            "command": "command -v node >/dev/null 2>&1 || { cat >/dev/null; echo \"harry's secret guard cannot run: node is not on the PATH Claude Code gives its hooks, so every guarded call is blocked. Fix: put node on that PATH, or disable the harry plugin until it is.\" >&2; exit 2; }; p=\"${CLAUDE_PLUGIN_ROOT}/scripts/secret-guard.mjs\"; c=\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/harry/secret-guard.mjs\"; for g in \"$p\" \"$c\"; do [ -f \"$g\" ] && exec node \"$g\"; done; cat >/dev/null; echo \"harry's secret guard is missing at both $p and $c, so every guarded call is blocked. Fix: the user switches the harry checkout back to a commit that has scripts/secret-guard.mjs, running the git command themselves with !, then runs /harry:sync so the copy exists.\" >&2; exit 2",
             "timeout": 10,
             "onFailure": "block"
           }

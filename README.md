@@ -120,6 +120,12 @@ seconds, or a crash blocks the call with the reason; a hook timeout blocks it to
 on `node`: if Claude Code's hooks cannot find `node` on their `PATH`, every guarded call is
 blocked and `enabled: false` cannot help, so disable the harry plugin until they can.
 
+If the plugin's own `scripts/secret-guard.mjs` is missing, as when a development checkout
+is switched to an older commit while sessions run, the hook runs the copy `/harry:sync`
+writes to `~/.claude/harry/secret-guard.mjs` (under `$CLAUDE_CONFIG_DIR` when that is
+set). That copy is only as new as your last sync. If neither file exists, every guarded
+call is blocked: switch the checkout back yourself with `!`, then run `/harry:sync`.
+
 **Config.** Optional, at `~/.claude/harry/secret-guard.json` (under `$CLAUDE_CONFIG_DIR`
 when that is set). Every key is optional; an unknown key is an error. Patterns are
 JavaScript regexes, matched case-sensitively; a POSIX class such as `[[:space:]]` is an
