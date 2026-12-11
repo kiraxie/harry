@@ -27,7 +27,7 @@ Standard and Major run brainstorm → execute → finish; each tier's gates → 
 
 ## Secrets
 
-Never read a file that may hold credentials — dotfiles, `.env`, shell rc files — whole: print variable names only or mask the values (`sed 's/=.*/=***/'`), unless the user asks for a specific value. A key that lands in the transcript is a key to rotate: the read itself is the leak.
+Never read a file that may hold credentials — dotfiles, `.env`, shell rc files — whole, and never through a value mask: `sed 's/=.*/=***/'` prints a multi-line value (a PEM key) whole. Print key names only, `grep -oE '^(export )?[A-Z_][A-Z0-9_]*=' <files>`, unless the user asks for a specific value; harry's secret guard enforces this. A key that lands in the transcript is a key to rotate: the read itself is the leak.
 
 ## Root cause
 

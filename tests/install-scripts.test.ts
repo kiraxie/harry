@@ -350,28 +350,121 @@ test("install.mjs: run reports each file it acted on, by path", () => {
     const global = path.join(dir, "CLAUDE.md");
     const snapshot = { path: path.join(dir, "harry", "HARRY.md") };
     const explore = path.join(dir, "agents", "Explore.md");
+    const guard = { path: path.join(dir, "harry", "secret-guard.mjs") };
     withGlobal(global, () => {
       assert.deepEqual(installRun(), {
         path: global,
         imported: true,
         snapshot: { ...snapshot, changed: true },
+        guard: { ...guard, changed: true },
         explore: null,
       });
       assert.deepEqual(installRun({ explore: true }), {
         path: global,
         imported: false,
         snapshot: { ...snapshot, changed: false },
+        guard: { ...guard, changed: false },
         explore: { path: explore, outcome: "deployed" },
       });
       assert.deepEqual(installRun({ remove: true }), {
         path: global,
         imported: true,
         snapshot: { ...snapshot, changed: false },
+        guard: { ...guard, changed: false },
         explore: { path: explore, outcome: "removed" },
       });
     });
   });
 });
+
+const sourceGuard = readFileSync(path.join(pluginRoot, "scripts", "secret-guard.mjs"), "utf8");
+
+function guardDecision(copy: string, home: string): string {
+  const payload = {
+    tool_name: "Read",
+    tool_input: { file_path: "/repo/.env" },
+    permission_mode: "default",
+  };
+  const r = spawnSync(process.execPath, [copy, "--deny"], {
+    input: JSON.stringify(payload),
+    encoding: "utf8",
+    cwd: home,
+    env: { PATH: "/usr/bin:/bin", HOME: home },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout).hookSpecificOutput.permissionDecision;
+}
+
+test("install.mjs: deploys a standalone copy of the secret guard that denies under --deny", () => {
+  withTmp("harry-install-test-", (dir) => {
+    const g = path.join(dir, "CLAUDE.md");
+    withGlobal(g, () => installRun());
+    const copy = path.join(dir, "harry", "secret-guard.mjs");
+    assert.equal(readFileSync(copy, "utf8"), sourceGuard);
+    const lone = path.join(tmpDir("harry-guard-alone-"), "secret-guard.mjs");
+    try {
+      writeFileSync(lone, readFileSync(copy));
+      assert.equal(guardDecision(lone, path.dirname(lone)), "deny");
+    } finally {
+      rmSync(path.dirname(lone), { recursive: true, force: true });
+    }
+  });
+});
+
+const installed = (dir: string) => [
+  path.join(dir, "CLAUDE.md"),
+  path.join(dir, "harry", "HARRY.md"),
+  path.join(dir, "harry", "secret-guard.mjs"),
+  path.join(dir, "agents", "Explore.md"),
+];
+
+const configDirs: [string, (d: string) => NodeJS.ProcessEnv, string, string[]][] = [
+  [
+    "HARRY_GLOBAL outranks CLAUDE_CONFIG_DIR",
+    (d) => ({
+      HARRY_GLOBAL: path.join(d, "global", "CLAUDE.md"),
+      CLAUDE_CONFIG_DIR: path.join(d, "config"),
+    }),
+    "global",
+    ["config", "home/.claude"],
+  ],
+  [
+    "CLAUDE_CONFIG_DIR alone",
+    (d) => ({ CLAUDE_CONFIG_DIR: path.join(d, "config") }),
+    "config",
+    ["home/.claude"],
+  ],
+  ["neither", () => ({}), "home/.claude", []],
+];
+for (const [name, vars, into, untouched] of configDirs) {
+  test(`install.mjs: every file lands in one config dir (${name})`, () => {
+    withTmp("harry-install-test-", (dir) => {
+      const home = path.join(dir, "home");
+      mkdirSync(home);
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
+      delete env.HARRY_GLOBAL;
+      delete env.CLAUDE_CONFIG_DIR;
+      Object.assign(env, vars(dir));
+      const r = spawnSync(
+        process.execPath,
+        [path.join(pluginRoot, "scripts", "install.mjs"), "--explore"],
+        { encoding: "utf8", env },
+      );
+      assert.equal(r.status, 0, r.stderr);
+      for (const file of installed(path.join(dir, into)))
+        assert.ok(existsSync(file), `${file} missing`);
+      assert.match(
+        readFileSync(path.join(dir, into, "CLAUDE.md"), "utf8"),
+        new RegExp(
+          `@${path.join(dir, into, "harry", "HARRY.md").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+        ),
+      );
+      for (const other of untouched)
+        for (const file of installed(path.join(dir, other)))
+          assert.equal(existsSync(file), false, `${file} written`);
+    });
+  });
+}
 
 test("init.mjs: appends plain ignore entries (no harry branding) with a .bak", () => {
   const dir = tmpDir("harry-init-test-");
@@ -793,6 +886,7 @@ test("install.mjs CLI: --explore then --remove print each file's full path", () 
       cli("install.mjs", ["--explore"], env).stdout,
       `Wired HARRY.md into ${dir}/CLAUDE.md\n` +
         `Deployed HARRY.md snapshot to ${dir}/harry/HARRY.md\n` +
+        `Deployed secret guard to ${dir}/harry/secret-guard.mjs\n` +
         `Deployed Explore override to ${dir}/agents/Explore.md\n`,
     );
     assert.equal(
@@ -808,7 +902,7 @@ test("install.mjs CLI: a first run names the global file and each deployed file"
     const out = cli("install.mjs", ["--explore"], { HARRY_GLOBAL: path.join(dir, "CLAUDE.md") });
     assert.match(
       out.stdout,
-      /^Wired HARRY\.md into .*\nDeployed HARRY\.md snapshot to .*\nDeployed Explore override to /,
+      /^Wired HARRY\.md into .*\nDeployed HARRY\.md snapshot to .*\nDeployed secret guard to .*\nDeployed Explore override to /,
     );
   });
 });

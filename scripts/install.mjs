@@ -16,6 +16,7 @@ if (refusal) {
   if (r.imported)
     lines.push(`${remove ? "Removed harry import from" : "Wired HARRY.md into"} ${r.path}`);
   if (r.snapshot.changed) lines.push(`Deployed HARRY.md snapshot to ${r.snapshot.path}`);
+  if (r.guard.changed) lines.push(`Deployed secret guard to ${r.guard.path}`);
   if (r.explore?.outcome === "deployed")
     lines.push(`Deployed Explore override to ${r.explore.path}`);
   if (r.explore?.outcome === "removed") lines.push(`Removed Explore override ${r.explore.path}`);

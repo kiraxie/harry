@@ -14,15 +14,27 @@ const END = "# <<< harry <<<";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-function globalPath() {
-  return process.env.HARRY_GLOBAL || join(homedir(), ".claude", "CLAUDE.md");
+// HARRY_GLOBAL outranks CLAUDE_CONFIG_DIR so a test that sets it never writes to a
+// developer's real config dir.
+function configDir() {
+  const global = process.env.HARRY_GLOBAL;
+  return resolve(
+    global ? dirname(global) : process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+  );
 }
 
-// Where the deployed snapshot of HARRY.md lives: alongside the global
-// instructions file (both under <home>/.claude in real use), so tests that point
-// HARRY_GLOBAL at a temp dir get a temp snapshot path too — never the real home.
+function globalPath() {
+  return process.env.HARRY_GLOBAL || join(configDir(), "CLAUDE.md");
+}
+
 function snapshotPath() {
-  return join(dirname(globalPath()), "harry", "HARRY.md");
+  return join(configDir(), "harry", "HARRY.md");
+}
+
+const GUARD_SOURCE = join(pluginRoot, "scripts", "secret-guard.mjs");
+
+function guardPath() {
+  return join(configDir(), "harry", "secret-guard.mjs");
 }
 
 /** @param {string} existing @param {{ remove: boolean; importPath: string }} opts @returns {string} */
@@ -40,7 +52,7 @@ const EXPLORE_MARKER = "harry:explore-override";
 const EXPLORE_SOURCE = join(pluginRoot, "scripts", "assets", "explore-override.md");
 
 function explorePath() {
-  return join(dirname(globalPath()), "agents", "Explore.md");
+  return join(configDir(), "agents", "Explore.md");
 }
 
 /** @typedef {"deployed" | "unchanged" | "skipped" | "removed" | "absent"} ExploreOutcome */
@@ -77,6 +89,7 @@ function removeExplore() {
  *   path: string;
  *   imported: boolean;
  *   snapshot: { path: string; changed: boolean };
+ *   guard: { path: string; changed: boolean };
  *   explore: { path: string; outcome: ExploreOutcome } | null;
  * }}
  */
@@ -85,6 +98,7 @@ export function run({ remove = false, explore = false } = {}) {
   const snapshot = snapshotPath();
   const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
   let snapshotChanged = false;
+  let guardChanged = false;
   /** @type {ExploreOutcome | null} */
   let exploreOutcome = null;
   if (remove) {
@@ -94,6 +108,7 @@ export function run({ remove = false, explore = false } = {}) {
     // Deploy: copy the plugin's current HARRY.md into the snapshot location, so
     // the wired-in @ import reads a frozen copy — not the live plugin checkout.
     snapshotChanged = safeWrite(snapshot, readFileSync(join(pluginRoot, "HARRY.md"), "utf8"));
+    guardChanged = safeWrite(guardPath(), readFileSync(GUARD_SOURCE, "utf8"));
     if (explore) exploreOutcome = deployExplore();
   }
   const imported = safeWrite(path, applyImport(existing, { remove, importPath: snapshot }));
@@ -101,6 +116,7 @@ export function run({ remove = false, explore = false } = {}) {
     path,
     imported,
     snapshot: { path: snapshot, changed: snapshotChanged },
+    guard: { path: guardPath(), changed: guardChanged },
     explore: exploreOutcome === null ? null : { path: explorePath(), outcome: exploreOutcome },
   };
 }

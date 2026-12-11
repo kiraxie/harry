@@ -46,7 +46,7 @@ accept the bare name when unambiguous.
 `/harry:sync` does three things: deploys harry's resident laws (`HARRY.md`, which
 ships with the plugin) as a snapshot to `~/.claude/harry/HARRY.md` and wires an
 `@`-import to it into your global `~/.claude/CLAUDE.md` so they apply every
-session; adds harry's `.gitignore` block to this project; and offers to migrate
+session (both under `$CLAUDE_CONFIG_DIR` instead when that is set); adds harry's `.gitignore` block to this project; and offers to migrate
 any legacy spec/plan docs into harry's format. Run it once per project to set up,
 and again any time the plugin updates or `HARRY.md` changes — the laws step is
 idempotent, so re-runs elsewhere are no-ops. (`/harry:sync --remove` strips this
@@ -54,7 +54,8 @@ project's `.gitignore` block; the global laws stay, and `pnpm run install-laws -
 strips the import block and harry's Explore override, leaving the deployed snapshot for
 you to delete.) The laws
 step also warns about entries in your global file that harry supersedes; it never edits
-your own rules. `HARRY_GLOBAL=<path>` points the installer at another global file.
+your own rules. `HARRY_GLOBAL=<path>` points the installer at another global file and puts
+everything else it installs beside that file, ahead of `$CLAUDE_CONFIG_DIR`.
 
 The laws are a **snapshot**, not a live reference to the plugin checkout: after
 updating the plugin (or editing `HARRY.md`), re-run `/harry:sync` (or
@@ -90,6 +91,55 @@ Claude-native or local scripts.
 `--context` reads `@file` from a file and `@-` from stdin; any other text is literal. Text that must begin with a literal `@` has no escape: pass it through `@-` or a file.
 
 Cheap-first smoke test: `/harry:ask` → `/harry:review`/`/harry:debate`.
+
+## Secret guard
+
+harry ships a `PreToolUse` hook, on by default, that keeps credentials out of the
+transcript. It guards Bash, Read, Edit, Write, MultiEdit, NotebookEdit and Grep calls. A
+call that names one of these files, or dumps the environment (`env`, `printenv`,
+`docker inspect`), is asked about in default and plan mode and denied in every other mode:
+
+- Files whose keys may be read: `.env` and its variants, `*.env`, `.envrc`, shell rc
+  files. Reading only the keys passes without a prompt:
+
+  ```bash
+  grep -oE '^(export )?[A-Z_][A-Z0-9_]*=' .env
+  ```
+
+  A value mask such as `sed 's/=.*/=***/'` does not pass: it prints a multi-line value,
+  such as a PEM key, whole.
+- Files never read, not even their keys: `~/.ssh`, `~/.aws`, `~/.kube`, `~/.codex`,
+  `.netrc`, `.npmrc`, `~/.docker/config.json`, kubeconfigs, `storage_state` files.
+
+A Grep is judged by the untracked and ignored files ripgrep would read under its path; a
+secret file committed to the repo is not caught. The guard matches the text of a call, so
+it stops accidental reads, not a model set on getting around it.
+
+The guard fails closed. A broken config file, a Grep whose files it cannot list within 8
+seconds, or a crash blocks the call with the reason; a hook timeout blocks it too. It runs
+on `node`: if Claude Code's hooks cannot find `node` on their `PATH`, every guarded call is
+blocked and `enabled: false` cannot help, so disable the harry plugin until they can.
+
+**Config.** Optional, at `~/.claude/harry/secret-guard.json` (under `$CLAUDE_CONFIG_DIR`
+when that is set). Every key is optional; an unknown key is an error. Patterns are
+JavaScript regexes, matched case-sensitively; a POSIX class such as `[[:space:]]` is an
+error, so write `\s` instead.
+
+| Key | Meaning |
+|---|---|
+| `enabled` | `false` turns the guard off. Default `true`. |
+| `keysOnly` | Extra regexes for files whose keys may be read with the grep form above. |
+| `forbidden` | Extra regexes for files never read, not even their keys. |
+| `hint` | Text added to every block reason, such as the masked tool your project offers. |
+
+```json
+{ "keysOnly": ["myapp\\.ya?ml"], "hint": "In myapp, use bin/prod, which masks secrets." }
+```
+
+**Codex.** Not supported yet. `/harry:sync` writes a copy of the guard to
+`~/.claude/harry/secret-guard.mjs` (under `$CLAUDE_CONFIG_DIR` when that is set), a path
+that does not change with each plugin version, but its use as a Codex hook has not been
+verified.
 
 ## Codex
 
