@@ -49,3 +49,8 @@ target
 
 # Behavioral-eval run artifacts — real API-spend outputs, kept local, not committed.
 evals/results/
+
+**/.metrics/
+**/target/coverage/
+**/target/mutation-workers/
+**/target/mutator-backup/
