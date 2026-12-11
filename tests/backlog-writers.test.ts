@@ -31,6 +31,7 @@ const WRITERS = [
   "`/debt`, on request",
   "`/retro`, for a candidate the user keeps",
   "finishing's lessons offer, for a check the user keeps",
+  "a writer asked to record a task on a milestone",
   "`/sync`'s legacy migration",
 ];
 
@@ -71,6 +72,7 @@ const SIMILAR_SITES: { file: string; snippet: string }[] = [
     file: "skills/finishing/SKILL.md",
     snippet: "A check the user keeps is filed as a `status: backlog` item",
   },
+  { file: "references/doc-types.md", snippet: "the task lands in a member item, opened as" },
 ];
 
 const OUTSIDE_SIMILAR = ["references/sync-migration.md"];
@@ -267,6 +269,7 @@ const ALREADY_SITES: { file: string; snippet: string }[] = [
   { file: "references/leftover-check.md", snippet: "Skip anything already" },
   { file: "skills/finishing/SKILL.md", snippet: "a check an open item already holds" },
   { file: "commands/retro.md", snippet: "already recorded in" },
+  { file: "references/doc-types.md", snippet: "It finds every item that already holds the task" },
 ];
 
 test("every writer that skips an already-recorded line cites the Already recorded rule", () => {

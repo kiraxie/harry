@@ -54,9 +54,12 @@ are under `${CLAUDE_PLUGIN_ROOT}`.
 By default, candidates are every item line with status `backlog`; every item line with
 status `active` whose file has no `type:` frontmatter key and holds
 `### Acceptance criteria` or a legacy `## Plan` (a milestone itself and a state note are
-not candidates); and each member still listed under an open milestone's `## Members` (an
-item whose frontmatter has `type: milestone`). Remove every unit in flight; list each
-candidate once. Their base order is `## Roadmap` first, then index file order.
+not candidates); and each open member of an open milestone (an item whose frontmatter has
+`type: milestone`): a work item linked under its `## Members` that is not done, done as
+`references/doc-types.md` **The item model** defines it for a `blocked-by` slug. A
+`## Members` link naming a milestone is not a member, is never counted, and is a notice.
+Remove every unit in flight; list each candidate once. Their base order is `## Roadmap` first,
+then index file order.
 Read each candidate's item file and its `priority`, `blocked-by` and `waiting` keys, as
 `references/doc-types.md` **The item model** defines them. A candidate is 🔒 when a
 `blocked-by` slug is not cleared or it has `waiting`; its cell names each such slug, or the
@@ -64,40 +67,46 @@ wait. These keys are the only source of 🔒, a mark a supplement adds aside: a 
 written in `## Notes` leaves the candidate movable. A `blocked-by` slug with no item
 file, one naming a milestone and one in a cycle are each a notice.
 
-**Groups and order.** From the item files, group the candidates that touch the same
-files, share a topic, or name one another; two candidates where one names the other in
-`blocked-by` are always in one group. Each group gets a short name and a one-line reason it holds
-together; the candidates in no group form one last group, `Other`. Within a group, a
-candidate goes after every candidate its `blocked-by` names; then `high` goes before
-`medium` before `low`, a candidate with no `priority` counting as `medium`; then the base
-order. Candidates in one `blocked-by` cycle keep that same order among themselves. Groups
-follow the base position of their earliest member; `Other` is always last. A group whose
-members are worth doing one after another (the same files read, or one change setting up
-the next) gets one line `#a → #b` with its reason: a suggestion only, since each member
-is still its own unit, started on its own. With a supplement, grouping runs on the rows
-and the base order it sets, and its rules keep their precedence: `blocked-by` still
-orders rows within a group and adds the order column, unless the supplement has its own
-rule for dependency order or that column. A row with no item file is grouped by what the
-supplement gives for it, or falls to `Other`.
+**Groups and order.** Each open milestone with a candidate under its `## Members` is a
+group of those candidates, named by the milestone's `# <title>` heading and
+`<done>/<total>`: total is its links under `## Members` and `## Delivered` that name work
+items, and done is those whose work item is done, as `references/doc-types.md`
+**The item model** defines done for a `blocked-by` slug; its reason is the milestone's
+`## Goal / Why` in a few words. From the item files, group the other candidates that touch
+the same files, share a topic, or name one another; two of them where one names the other
+in `blocked-by` are always in one group. Each such group gets a short name and a one-line
+reason it holds together; the candidates in no group form one last group, `Other`. Within
+a group, a candidate goes after every candidate in that group its `blocked-by` names; then
+`high` goes before `medium` before `low`, a candidate with no `priority` counting as
+`medium`; then the base order. Candidates in one `blocked-by` cycle keep that same order
+among themselves. Groups follow the base position of their earliest member; `Other` is
+always last. A group whose members are worth doing one after another (the same files
+read, or one change setting up the next) gets one line `#a → #b` with its reason: a
+suggestion only, since each member is still its own unit, started on its own. With a
+supplement, grouping runs on the rows and the base order it sets, and its rules keep their
+precedence: `blocked-by` still orders rows within a group and adds the order column,
+unless the supplement has its own rule for dependency order or that column. A row with no
+item file is grouped by what the supplement gives for it, or falls to `Other`.
 
 Output, these parts in this order and nothing else:
 
 1. Notices: each supplement reminder line, then each supplement line not followed or an
    unreadable supplement, then each `blocked-by` slug with no item file, naming a
-   milestone or in a cycle, with the candidate that names it — none of these → nothing.
+   milestone or in a cycle, with the candidate that names it, then each milestone listed
+   under another milestone's `## Members`, with the milestone that lists it — none of
+   these → nothing.
 2. One line naming what is in flight now, each unit with its branch, marked as running —
    never offered as a pick. None → `In flight: none`.
 3. The candidates, one table per group in group order: each table under one line naming
    its group and the reason, and the group's `#a → #b` line, when it has one, after the
-   table. Rows are numbered continuously across groups. When no group holds two or more
-   candidates, one table with no group lines. By default one row per candidate: `#`,
-   slug, one-line summary from its index line, its priority, `▶` (movable), `▶ approved`
-   (an `active` item: its acceptance criteria are approved, ready to execute) or
-   `🔒 <blocking slugs or wait>`, and, when grouped, the order: `after #<n>` for each
-   candidate its `blocked-by` names, `cycle` in place of that for a candidate it shares a
-   `blocked-by` cycle with, or `—`; plus a live-status column when a supplement
-   gives one. No candidate → say the
-   backlog is empty instead.
+   table. Rows are numbered continuously across groups. When no milestone group exists and
+   no group holds two or more candidates, one table with no group lines. By default one
+   row per candidate: `#`, slug, one-line summary from its index line, its priority, `▶`
+   (movable), `▶ approved` (an `active` item: its acceptance criteria are approved, ready
+   to execute) or `🔒 <blocking slugs or wait>`, and, when grouped, the order:
+   `after #<n>` for each candidate its `blocked-by` names, in any group, `cycle` in place
+   of that for a candidate it shares a `blocked-by` cycle with, or `—`; plus a live-status
+   column when a supplement gives one. No candidate → say the backlog is empty instead.
 4. One line recommending a number to start and why — the `▶` or `▶ approved` row with the
    highest priority; among rows of equal priority, the first in the printed order,
    counting each `Other` row at its own base position rather than last (an ungrouped
@@ -120,8 +129,10 @@ first:
 - **ALREADY IN FLIGHT** — an in-flight source names it. Say which source, and send the
   user back to that session or branch; for a peer session ListAgents found, offer to
   message it, and send only on the user's yes. Never start a second one.
-- **MILESTONE** — it is `type: milestone` with open `## Members`. List the members; the
-  pick is a member, not the milestone.
+- **MILESTONE** — it is `type: milestone`. List its open members, as the pick above
+  defines them; the pick is a member, never the milestone, and the ask is which open member
+  to brief, briefed as this mode does. With none, say there is nothing under it to start,
+  and there is no ask.
 - **BLOCKED** — a `blocked-by` slug is not cleared, or it has `waiting` (`references/doc-types.md`
   **The item model**). Name each such slug with its state — open, no item file, a
   milestone, in a cycle — or quote the wait; the ask is whether to start anyway.
@@ -143,7 +154,7 @@ Prior decisions:   <from the item's Notes and Why / What, and from memory that n
 Item file:         <absolute path>
 Other CC session:  <a peer session on it, none, or not checked without ListAgents>
 <each supplement briefing field>
-Tier:              <tier by HARRY.md **Tiers**, with the trigger that set it>
+Tier:              <tier by HARRY.md **Tiers**, with its trigger; none for a milestone, never a unit>
 ```
 
 End on the tier. When the user starts a CLEAR TO START unit, hand it to the brainstorming

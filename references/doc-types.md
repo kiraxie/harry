@@ -129,7 +129,10 @@ deletes the unit's tmp dir.
 ## Milestone items
 
 A milestone is a `type: milestone` item in the same `.local/items/` directory
-— not a separate folder. It holds no decisions of its own, only links:
+— not a separate folder. It is the one container: a colleague's memo, an epic's local
+notes and a personal goal are each a milestone, its title saying whose. It holds context,
+never work: every task toward it is a member item. It is one level deep: a milestone is
+never a member of another milestone.
 
 ```yaml
 ---
@@ -142,10 +145,35 @@ status: active
 # <title>
 
 ## Goal / Why      <!-- cross-item goal/constraint; leave empty if none -->
+## Notes           <!-- deadlines, decisions, commitments to others, cautions; never a task -->
 ## References      <!-- read-only links to done items in archive/, for background -->
 ## Members         <!-- items currently being worked toward this goal -->
 ## Delivered       <!-- members moved here once done -->
 ```
+
+`## Notes` holds what the container knows: a deadline, a decision, a commitment to
+someone, a caution. A writer asked to record a task on a milestone writes none of it in
+the milestone's `## Notes`. It finds every item that already holds the task by the
+"Already recorded" bullet of `references/doc-types.md` **Lifecycle rules**, then takes the
+first of these that applies:
+
+1. An open work item (one with no `type:` key) whose `milestone:` key names no other
+   milestone holds the task as its own work, in its `## Notes` or `## Why / What`: the
+   writer names that item as "lands in `<slug>`", or lists every such item when several
+   hold it, and the task lands in the one the user confirms, which takes no new entry;
+   when the user confirms none, the task is filed nowhere, and the writer tells the user
+   where it is held.
+2. Any other holder, this milestone's own `## Notes` aside — a `## Follow-ups` line,
+   another milestone, an item in another milestone: the task is filed nowhere, and the
+   writer tells the user where it is held.
+3. Otherwise: the task lands in a member item, opened as `status: backlog` or merged as the
+   "Similar backlog items" bullet of `references/doc-types.md` **Lifecycle rules** says,
+   where an item whose `milestone:` key names another milestone is never a merge target.
+
+The item the task lands in gets `milestone: <slug>` in its frontmatter and its link under
+the milestone's `## Members`, and a new one its `.local/INDEX.md` line. Whichever case
+applies, when this milestone's own `## Notes` holds the task, the writer tells the user the
+line is still there.
 
 `## References` and `## Members` hold only links (an `id` or a relative
 path) — the content lives **downward** (milestone → item): a milestone knows
@@ -276,6 +304,7 @@ milestone edit.
     - `/debt`, on request, for its rows that need acting on and for its sweep candidates;
     - `/retro`, for a candidate the user keeps;
     - finishing's lessons offer, for a check the user keeps;
+    - a writer asked to record a task on a milestone (**Milestone items**, above);
     - `/sync`'s legacy migration, for an old backlog or research file — the one writer
       here outside **Similar backlog items**: it opens one item per legacy file and never
       merges.
@@ -346,9 +375,11 @@ milestone edit.
 - **Milestone self-archival**: after that move, if the milestone's
   `## Members` is now empty (every member delivered), archive the milestone
   itself the same way as any other item — `status: done`, move
-  `.local/items/<slug>.md` → `.local/archive/<slug>.md`. A milestone with an
-  empty `## Members` and no `status: done` is a bug: it means every unit of
-  work toward that goal finished but nobody closed the goal.
+  `.local/items/<slug>.md` → `.local/archive/<slug>.md`. A milestone with a
+  link under `## Delivered`, none under `## Members`, and no `status: done`
+  is a bug: it means every unit of work toward that goal finished but nobody
+  closed the goal. One with no link under `## Members` or `## Delivered` holds
+  only context and stays open.
 - **Never reopen archive.** Extending an already-`done` item means opening
   a **new** `.local/items/` item and linking back to the old item's archive
   path in the new item's `## Notes` — archive is immutable history, not a
