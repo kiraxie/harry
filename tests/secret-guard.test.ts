@@ -61,6 +61,8 @@ function run(payload: unknown, env = baseEnv(), args: string[] = []): Result {
     input: typeof payload === "string" ? payload : JSON.stringify(payload),
     encoding: "utf8",
     env,
+    timeout: 20000,
+    killSignal: "SIGKILL",
   });
   return { code: r.status, stdout: r.stdout, stderr: r.stderr };
 }
@@ -450,6 +452,46 @@ describe("secret-guard reads its config file", () => {
     writeFileSync(path.join(home, ".claude", "harry", "secret-guard.json"), '{"enabled":false}');
     delete env.CLAUDE_CONFIG_DIR;
     assert.equal(decision(invoke("cat .env", env)), "none");
+  });
+});
+
+describe("secret-guard matches a call's text within the budget", () => {
+  const HANGS = "(x+x+)+y";
+  const TEXT = "x".repeat(40);
+  function decidedAsSlow(r: Result, elapsed: number, dir: string, want: string) {
+    assert.equal(decision(r), want);
+    const reason = output(r).permissionDecisionReason;
+    assert.match(reason, /pattern is too slow/);
+    assert.ok(reason.includes(path.join(dir, "harry", "secret-guard.json")), reason);
+    assert.ok(reason.endsWith(HINT), reason);
+    assert.ok(elapsed < 10000, `decided after ${elapsed} ms, past the 10-second hook timeout`);
+  }
+  test("a keysOnly pattern that hangs on a command asks in default mode", () => {
+    const dir = configDir({ keysOnly: [HANGS], hint: HINT });
+    const started = Date.now();
+    const r = invoke(`echo ${TEXT}`, baseEnv(dir));
+    decidedAsSlow(r, Date.now() - started, dir, "ask");
+  });
+  test("a forbidden pattern that hangs on a key-only read denies in auto mode", () => {
+    const dir = configDir({ forbidden: [HANGS], hint: HINT });
+    const started = Date.now();
+    const r = invoke(`grep -oE ${ENV_KEYS} ${TEXT}`, baseEnv(dir), "auto");
+    decidedAsSlow(r, Date.now() - started, dir, "deny");
+  });
+  test("a long payload that arrives after the budget is spent is still matched", () => {
+    const command = `ls -la ${"a".repeat(1_000_000)}`;
+    const r = spawnSync(
+      "/bin/sh",
+      ["-c", '{ sleep 8.3; cat; } | "$0" "$1"', process.execPath, GUARD],
+      {
+        input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+        encoding: "utf8",
+        env: baseEnv(),
+        timeout: 20000,
+        killSignal: "SIGKILL",
+      },
+    );
+    assert.equal(decision({ code: r.status, stdout: r.stdout, stderr: r.stderr }), "none");
   });
 });
 
@@ -978,9 +1020,12 @@ describe("secret-guard guards a Grep it will not or cannot list", () => {
       assert.equal(grep({ path: dir, ...input }, { env }), "deny");
     });
   }
-  function decidedInBudget(r: Result, elapsed: number) {
+  function decidedInBudget(r: Result, elapsed: number, why: "listing" | "pattern" = "listing") {
     assert.equal(decision(r), "deny");
-    assert.match(output(r).permissionDecisionReason, /8 seconds/);
+    const reason = output(r).permissionDecisionReason;
+    assert.equal(/listing did not finish in time/.test(reason), why === "listing", reason);
+    assert.equal(/Search a narrower path/.test(reason), why === "listing", reason);
+    assert.equal(/pattern is too slow/.test(reason), why === "pattern", reason);
     assert.ok(elapsed < 10000, `decided after ${elapsed} ms, past the 10-second hook timeout`);
   }
   for (const [name, args] of [
@@ -1002,12 +1047,21 @@ describe("secret-guard guards a Grep it will not or cannot list", () => {
     const r = grepResult({ path: dir }, { env });
     decidedInBudget(r, Date.now() - started);
   });
-  test("a match that outlasts the budget is decided with a reason before the hook timeout", () => {
+  test("a listing that leaves the match less than its second is blamed, not a pattern", () => {
+    const dir = plant(repo(fixtureDir()), "a.ts");
+    const env = gitStub(`case "$*" in *'ls-files -z -o'*) sleep 7.4 ;; esac`);
+    const started = Date.now();
+    const r = grepResult({ path: dir }, { env });
+    decidedInBudget(r, Date.now() - started);
+  });
+  test("a match that outlasts the budget is decided with the slow-pattern reason before the hook timeout", () => {
     const dir = plant(fixtureDir(), "x".repeat(40));
     const env = baseEnv(configDir({ keysOnly: ["(x+x+)+y"] }));
     const started = Date.now();
     const r = grepResult({ path: dir }, { env });
-    decidedInBudget(r, Date.now() - started);
+    const elapsed = Date.now() - started;
+    decidedInBudget(r, elapsed, "pattern");
+    assert.ok(elapsed >= 8000, `the match was cut off after ${elapsed} ms, short of the budget`);
   });
 });
 

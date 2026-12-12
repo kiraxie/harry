@@ -114,10 +114,12 @@ A Grep is judged by the untracked and ignored files ripgrep would read under its
 secret file committed to the repo is not caught. The guard matches the text of a call, so
 it stops accidental reads, not a model set on getting around it.
 
-The guard fails closed. A broken config file, a Grep whose files it cannot list within 8
-seconds, or a crash blocks the call with the reason; a hook timeout blocks it too. It runs
-on `node`: if Claude Code's hooks cannot find `node` on their `PATH`, every guarded call is
-blocked and `enabled: false` cannot help, so disable the harry plugin until they can.
+The guard fails closed. When a config pattern is too slow to finish within 8 seconds (often
+a repeat inside a repeat, such as `(x+)+`), or a Grep's files cannot be listed within 7
+seconds, the call is asked about or denied by mode, as above, with the reason. A broken
+config file, a crash or a hook timeout always blocks it. The guard runs on `node`: if
+Claude Code's hooks cannot find `node` on their `PATH`, every guarded call is blocked and
+`enabled: false` cannot help, so disable the harry plugin until they can.
 
 If the plugin's own `scripts/secret-guard.mjs` is missing, as when a development checkout
 is switched to an older commit while sessions run, the hook runs the copy `/harry:sync`

@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { runInNewContext } from "node:vm";
 import {
   isMainThread,
   MessageChannel,
@@ -53,7 +54,10 @@ const WHOLE_RE = /Env|json\s+\.\s*\}\}|\{\{\s*\.\s*\}\}|\.Config\s*\}\}/;
 const MAX_LISTED = 100000;
 // Decide with a reason before the hook's 10-second timeout, which onFailure: block turns into a bare block.
 const BUDGET_MS = 8000;
-const OVER_BUDGET = `listing took more than ${BUDGET_MS / 1000} seconds`;
+// Kept for matching whatever ran before it, so that a match cut short is a slow pattern's fault.
+const MATCH_MS = 1000;
+const LISTING_MS = BUDGET_MS - MATCH_MS;
+const OVER_BUDGET = "listing did not finish in time";
 
 class CannotList extends Error {}
 
@@ -161,6 +165,20 @@ function decide(ctx, reason) {
 }
 
 const NAMED_REASON = `This names a secret-bearing file, the lookup to one, or the environment itself (harry's Secrets law). To see only the keys of a .env, shell rc or YAML config, or of env/printenv, run exactly grep -oE ${ENV_KEYS} <files> or grep -oE ${YAML_KEYS} <files> (or pipe cat <files>, env, printenv or docker exec <name> cat|env into it); that form passes without a prompt. Otherwise, where a prompt appears, approve only this exact access; else the user runs it themselves with !.`;
+
+function slowReason() {
+  return `The secret guard could not finish matching this call in time: a keysOnly or forbidden pattern is too slow in its config ${configPath()}. Look for a repeat inside a repeat, such as (x+)+. The user fixes it in their own editor or with !.`;
+}
+
+/**
+ * @param {RegExp} re
+ * @param {string} text
+ * @returns {boolean} throws ERR_SCRIPT_EXECUTION_TIMEOUT when the time runs out first
+ */
+function testInBudget(re, text) {
+  const timeout = Math.max(MATCH_MS, Math.ceil(BUDGET_MS - performance.now()));
+  return runInNewContext("re.test(text)", { re, text }, { timeout });
+}
 
 /** @param {string} input */
 function normalise(input) {
@@ -322,10 +340,10 @@ function globReaches(glob, name) {
 
 /**
  * The list is a hook's whole view of a repo it does not trust: its config must neither run code nor hide a file rg reads.
- * @param {{ secret: RegExp; glob: string; root: string; deadline: number }} search
- * @returns {string | null} the first secret-bearing path the search would read
+ * @param {{ glob: string; root: string; deadline: number }} search
+ * @returns {string[]} the files the search would read
  */
-function findListedSecret({ secret, glob, root, deadline }) {
+function listSearched({ glob, root, deadline }) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, LC_ALL: "C" };
 
@@ -461,10 +479,7 @@ function findListedSecret({ secret, glob, root, deadline }) {
     if (isRepoTop(queue[next])) listRepoDir(queue[next]);
     else walkDir(queue[next]);
   }
-  for (const file of listed) {
-    if (secret.test(normalise(file))) return file;
-  }
-  return null;
+  return listed;
 }
 
 /**
@@ -489,8 +504,9 @@ function decideGrep(ctx, secret, input, cwd) {
       `The secret guard could not list what this Grep would read: ${why}. Search a narrower path.`,
     );
   const result = listInWorker({ secret, glob: input.glob ?? "", root });
-  if (result === null) {
-    cannot(OVER_BUDGET);
+  if ("timedOutIn" in result) {
+    if (result.timedOutIn === "matching") decide(ctx, slowReason());
+    else cannot(OVER_BUDGET);
     process.exit(0);
   }
   if ("error" in result) throw new Error(result.error);
@@ -502,38 +518,52 @@ function decideGrep(ctx, secret, input, cwd) {
     );
 }
 
+const LISTING = 0;
+const MATCHING = 1;
+const DONE = 2;
+
 /** @typedef {{ found: string | null } | { cannot: string } | { error: string }} Listing */
 
 // DEBT: the exit waits for the worker, so a walk stuck in one blocking syscall (readdir on a hung mount) outlasts the hook timeout after the decision is written; list in a child process the guard can abandon if that is ever seen.
 /**
  * @param {{ secret: RegExp; glob: string; root: string }} search
- * @returns {Listing | null} null when the budget ran out first
+ * @returns {Listing | { timedOutIn: "listing" | "matching" }}
  */
 function listInWorker({ secret, glob, root }) {
-  const wait = Math.max(0, BUDGET_MS - performance.now());
+  const left = (/** @type {number} */ ms) => Math.max(0, ms - performance.now());
   const { port1, port2 } = new MessageChannel();
-  const done = new Int32Array(new SharedArrayBuffer(4));
+  const phase = new Int32Array(new SharedArrayBuffer(4));
   new Worker(new URL(import.meta.url), {
     workerData: {
       secret: secret.source,
       glob,
       root,
-      deadline: Date.now() + wait,
+      deadline: Date.now() + left(LISTING_MS),
       port: port2,
-      done,
+      phase,
     },
     transferList: [port2],
   });
-  if (Atomics.wait(done, 0, 0, wait) === "timed-out") return null;
+  if (Atomics.wait(phase, 0, LISTING, left(LISTING_MS)) === "timed-out")
+    return { timedOutIn: "listing" };
+  if (Atomics.wait(phase, 0, MATCHING, left(BUDGET_MS)) === "timed-out")
+    return { timedOutIn: "matching" };
   return /** @type {Listing} */ (receiveMessageOnPort(port1)?.message);
 }
 
 function listingWorker() {
-  const { secret, glob, root, deadline, port, done } = workerData;
+  const { secret, glob, root, deadline, port, phase } = workerData;
+  const enter = (/** @type {number} */ next) => {
+    Atomics.store(phase, 0, next);
+    Atomics.notify(phase, 0);
+  };
   /** @type {Listing} */
   let message;
   try {
-    message = { found: findListedSecret({ secret: new RegExp(secret), glob, root, deadline }) };
+    const listed = listSearched({ glob, root, deadline });
+    const re = new RegExp(secret);
+    enter(MATCHING);
+    message = { found: listed.find((file) => re.test(normalise(file))) ?? null };
   } catch (e) {
     message =
       e instanceof CannotList
@@ -541,8 +571,7 @@ function listingWorker() {
         : { error: e instanceof Error ? e.message : String(e) };
   }
   port.postMessage(message);
-  Atomics.store(done, 0, 1);
-  Atomics.notify(done, 0);
+  enter(DONE);
 }
 
 /**
@@ -568,11 +597,17 @@ function main(payload, opts) {
   if (subject === "" && tool !== "Grep") return;
 
   const text = normalise(subject);
-  if (tool === "Bash" && maskedRead(subject, payload.cwd ?? "")) {
-    if (forbidden.test(text)) decide(ctx, NAMED_REASON);
-    return;
+  const keysRead = tool === "Bash" && maskedRead(subject, payload.cwd ?? "");
+  /** @type {boolean} */
+  let named;
+  try {
+    named = testInBudget(keysRead ? forbidden : secret, text);
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw e;
+    return decide(ctx, slowReason());
   }
-  if (secret.test(text)) return decide(ctx, NAMED_REASON);
+  if (named) return decide(ctx, NAMED_REASON);
+  if (keysRead) return;
   if (tool === "Grep") return decideGrep(ctx, secret, input, payload.cwd ?? "");
   if (tool === "Bash" && dumpsEnvironment(text)) return decide(ctx, NAMED_REASON);
 }
