@@ -15,10 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-
-import { loadScript } from "./load-script.ts";
-
-const { create, run } = await loadScript(() => import("../.claude/scripts/scratch-clone.mts"));
+import { create, run } from "../.claude/scripts/scratch-clone.mts";
 
 const SCRIPT = fileURLToPath(new URL("../.claude/scripts/scratch-clone.mts", import.meta.url));
 

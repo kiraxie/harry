@@ -15,6 +15,7 @@ import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { fences, readProse } from "./citations.ts";
+import { outerLocation } from "./isolate.ts";
 import { LINE_END_RE } from "./lines.ts";
 import { headingSection } from "./section.ts";
 
@@ -1069,7 +1070,7 @@ describe("secret-guard never passes a secret the embedded ripgrep reads", () => 
   function embeddedRg(): string | null {
     for (const bin of [
       process.env.CLAUDE_CODE_EXECPATH,
-      path.join(os.homedir(), ".local/bin/claude"),
+      path.join(outerLocation().home, ".local/bin/claude"),
     ]) {
       if (!bin || !existsSync(bin)) continue;
       const r = spawnSync(bin, ["--version"], { argv0: "rg", encoding: "utf8" });

@@ -22,7 +22,7 @@ import test from "node:test";
 import { PINNED_TOOLS, syncTools, toolReadiness } from "../scripts/lib/tools.mjs";
 import { SCHEDULE_READ_AT } from "../src/lib/metrics/mutator.ts";
 import { findTool, isMissing, TOOL_NAMES, type ToolName } from "../src/lib/metrics/tools.ts";
-import { isolate, isolatedSpawn } from "./load-script.ts";
+import { isolate, isolatedSpawn } from "./isolate.ts";
 import { fixtureGit as git, mirrorEnv } from "./tool-mirror.ts";
 
 const INSTALL = path.resolve(import.meta.dirname, "../scripts/install.mjs");

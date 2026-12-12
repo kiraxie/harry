@@ -5,10 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { loadScript } from "./load-script.ts";
-import { headingSection, inOrder, section } from "./section.ts";
-
-const {
+import {
   bumpSubject,
   compareVersions,
   detectState,
@@ -21,7 +18,8 @@ const {
   RELEASE_STATES,
   ruleVersion,
   VERSION_BASES,
-} = await loadScript(() => import("../.claude/scripts/release-state.mts"));
+} from "../.claude/scripts/release-state.mts";
+import { headingSection, inOrder, section } from "./section.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = path.join(repoRoot, ".claude/scripts/release-state.mts");

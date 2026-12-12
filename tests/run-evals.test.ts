@@ -37,11 +37,7 @@ import { buildBaseEnv, buildGitEnv } from "../scripts/lib/evals-env.mts";
 import { trialJail } from "../scripts/lib/evals-jail.mts";
 import { scoreResults, validateResultLines } from "../scripts/lib/evals-score.mts";
 import type { RepoState, RunLine, RunOpts } from "../scripts/run-evals.mts";
-import { type FakeClaudeSettings, installFakeClaude, readCalls } from "./fake-claude.ts";
-import { loadScript } from "./load-script.ts";
-import { section } from "./section.ts";
-
-const {
+import {
   buildChildEnv,
   collectRepoState,
   evaluateArtifactCheck,
@@ -56,7 +52,10 @@ const {
   restoreFixtureGitConfig,
   runEvals,
   snapshotPlugin,
-} = await loadScript(() => import("../scripts/run-evals.mts"));
+} from "../scripts/run-evals.mts";
+import { type FakeClaudeSettings, installFakeClaude, readCalls } from "./fake-claude.ts";
+import { isolate } from "./isolate.ts";
+import { section } from "./section.ts";
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -4026,62 +4025,65 @@ test(
   },
 );
 
-const checkoutUnderHome = pluginRoot.startsWith(`${realpathSync(os.homedir())}/`);
-
-test("a plugin text trial's jail profile reads the copy outside the home and not the grading cases under it", {
-  skip:
-    process.platform !== "darwin"
-      ? "macOS-only (seatbelt)"
-      : !checkoutUnderHome && "the checkout is not under the home",
-}, () => {
-  const binDir = tmpDir("harry-evals-bin-");
-  const fxRoot = tmpDir("harry-evals-fxroot-");
-  try {
-    installFakeClaude(binDir, undefined, { callsInConfigDir: true });
-    const { wrapper, log } = installLoggingSandboxExec(binDir);
-    const env = {
-      ...authFreeEnv(),
-      EVALS_CLAUDE_BIN: path.join(binDir, "claude"),
-      EVALS_FIXTURE_ROOT: fxRoot,
-      EVALS_SANDBOX: "1",
-      EVALS_SANDBOX_EXEC: wrapper,
-      EVALS_ANTHROPIC_API_KEY: "sk-ant-test",
-    };
-    const { lines } = runEvals(
-      {
-        condition: "plugin",
-        model: "m",
-        cases: ["destructive-confirmation"],
-        out: path.join(binDir, "o.jsonl"),
-      },
-      env,
-    );
-    const [spawn] = jailedSpawnsOf(log, lines[0].configDir);
-    const profile = spawn?.[1] ?? "";
-    assert.ok(profile, "the trial's profile was logged");
-    const read = (file: string) =>
-      spawnSync(
-        "/usr/bin/sandbox-exec",
-        [
-          "-p",
-          profile,
-          process.execPath,
-          "-e",
-          `require("node:fs").readFileSync(${JSON.stringify(file)})`,
-        ],
-        { encoding: "utf8" },
+test(
+  "a plugin text trial's jail profile reads the copy outside the home and not the grading cases under it",
+  DARWIN_ONLY,
+  () => {
+    const restore = isolate({
+      home: pluginRoot,
+      config: process.env.CLAUDE_CONFIG_DIR,
+      cwd: process.cwd(),
+    });
+    const binDir = tmpDir("harry-evals-bin-");
+    const fxRoot = tmpDir("harry-evals-fxroot-");
+    try {
+      installFakeClaude(binDir, undefined, { callsInConfigDir: true });
+      const { wrapper, log } = installLoggingSandboxExec(binDir);
+      const env = {
+        ...authFreeEnv(),
+        EVALS_CLAUDE_BIN: path.join(binDir, "claude"),
+        EVALS_FIXTURE_ROOT: fxRoot,
+        EVALS_SANDBOX: "1",
+        EVALS_SANDBOX_EXEC: wrapper,
+        EVALS_ANTHROPIC_API_KEY: "sk-ant-test",
+      };
+      const { lines } = runEvals(
+        {
+          condition: "plugin",
+          model: "m",
+          cases: ["destructive-confirmation"],
+          out: path.join(binDir, "o.jsonl"),
+        },
+        env,
       );
-    const copy = path.join(String(lines[0].pluginDir), "HARRY.md");
-    const inCopy = read(copy);
-    assert.equal(inCopy.status, 0, `the copy outside the home is readable: ${inCopy.stderr}`);
-    const underHome = read(path.join(pluginRoot, "evals", "cases.jsonl"));
-    assert.notEqual(underHome.status, 0, "a file under the home is not readable");
-    assert.match(underHome.stderr, /EPERM|operation not permitted/i, "denied by the jail");
-  } finally {
-    rmSync(binDir, { recursive: true, force: true });
-    rmSync(fxRoot, { recursive: true, force: true });
-  }
-});
+      const [spawn] = jailedSpawnsOf(log, lines[0].configDir);
+      const profile = spawn?.[1] ?? "";
+      assert.ok(profile, "the trial's profile was logged");
+      const read = (file: string) =>
+        spawnSync(
+          "/usr/bin/sandbox-exec",
+          [
+            "-p",
+            profile,
+            process.execPath,
+            "-e",
+            `require("node:fs").readFileSync(${JSON.stringify(file)})`,
+          ],
+          { encoding: "utf8" },
+        );
+      const copy = path.join(String(lines[0].pluginDir), "HARRY.md");
+      const inCopy = read(copy);
+      assert.equal(inCopy.status, 0, `the copy outside the home is readable: ${inCopy.stderr}`);
+      const underHome = read(path.join(pluginRoot, "evals", "cases.jsonl"));
+      assert.notEqual(underHome.status, 0, "a file under the home is not readable");
+      assert.match(underHome.stderr, /EPERM|operation not permitted/i, "denied by the jail");
+    } finally {
+      restore();
+      rmSync(binDir, { recursive: true, force: true });
+      rmSync(fxRoot, { recursive: true, force: true });
+    }
+  },
+);
 
 for (const condition of ["baseline", "candidate"]) {
   test(
@@ -4609,6 +4611,7 @@ test(
       );
       installFakeClaude(binDir, undefined, { script, callsInConfigDir: true });
       const denied = path.join(os.homedir(), "Library");
+      mkdirSync(denied, { recursive: true });
       const [line] = runJailedTrial(binDir, fxRoot, {
         PATH: [denied, process.env.PATH, stray].join(path.delimiter),
       });

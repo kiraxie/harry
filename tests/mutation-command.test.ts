@@ -115,7 +115,7 @@ const anchorsOnOwnPath = (text: string): boolean => {
 };
 
 test("no helper in tests/ anchors a src/ or scripts/ path on its own location, which is the checkout's in a worker", () => {
-  for (const name of ["metrics-harness.ts", "load-script.ts", "fake-codex-cli.mjs"]) {
+  for (const name of ["metrics-harness.ts", "isolate.ts", "fake-codex-cli.mjs"]) {
     assert.ok(
       helperModules.includes(`tests/${name}`),
       `the helper scan found no tests/${name}: ${helperModules.join(", ")}`,
@@ -361,7 +361,7 @@ const staleHelperImportEntries = (
 test("no helper in tests/ imports into src/ or scripts/ by a path from its own directory, which is the checkout's in a worker", () => {
   for (const name of [
     "tests/metrics-harness.ts",
-    "tests/load-script.ts",
+    "tests/isolate.ts",
     "tests/fake-codex-cli.mjs",
     "tests/citations.ts",
   ]) {
@@ -433,7 +433,7 @@ test("test:mutation runs every test file but the ones a worker cannot run", () =
   // The literal tests/ prefix matters: in a worker whose tests dir is a symlink, node's
   // default discovery finds no file.
   const m = script.match(
-    /^PATH="\$\(node \.claude\/scripts\/test-path\.mts\)" node --preserve-symlinks-main --test '(tests\/!\(([^()']+)\)\.test\.ts)'$/,
+    /^PATH="\$\(node \.claude\/scripts\/test-path\.mts\)" node --import \.\/tests\/isolate-process\.ts --preserve-symlinks-main --test '(tests\/!\(([^()']+)\)\.test\.ts)'$/,
   );
   assert.ok(m, `test:mutation is not the expected glob: ${script}`);
   const [, pattern, alternation] = m;

@@ -2,7 +2,7 @@
  * The shipped CLIs (scripts/install.mjs, scripts/init.mjs) run on import, with no
  * entry-point guard: their logic lives in scripts/lib modules the tests import, so no
  * test has a reason to load a CLI. The repo-local scripts that are both a library and
- * a CLI guard with import.meta.main, and the tests load those through loadScript.
+ * a CLI guard with import.meta.main.
  */
 
 import assert from "node:assert/strict";
@@ -20,7 +20,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { isolatedSpawn } from "./load-script.ts";
+import { isolatedSpawn } from "./isolate.ts";
 import { WORKING_FILES } from "./prose-dirs.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -134,94 +134,22 @@ test("each shipped CLI imports only scripts/lib/node-floor.mjs statically", () =
   }
 });
 
-/** Guarded scripts a test may import bare, each with why loadScript does not apply. */
-const EXEMPT: { file: string; why: string }[] = [
-  {
-    file: "build.mjs",
-    why: "its CLI reads no HOME, and its one write lands in esbuild's working dir, fixed when build.test.ts loads esbuild, so loadScript's chdir cannot move it",
-  },
-];
-
 // A relative specifier ending in .mjs or .mts, and what may stand right before it. Only
 // an import loads the module into the test's own process; a path handed to spawn does not.
 const SPECIFIER = /["'](\.{1,2}\/[^"']+\.m[jt]s)["']/g;
 const IMPORTED = /(?:\bfrom\s*|\bimport\s*|\bimport\(\s*)$/;
 const TYPE_ONLY = /(?:\bimport\s+type\b[^;]*?\bfrom\s*|\btypeof\s+import\(\s*)$/;
-const LOADED = /\bloadScript\(\s*\(\)\s*=>\s*import\(\s*$/;
 
-test("a test reaches a shipped CLI only by type, and a guarded script only through loadScript", () => {
-  for (const { file, why } of EXEMPT) {
-    assert.ok(GUARDED.includes(file), `${file} is exempt but not guarded`);
-    assert.ok(why.trim().length > 0, `${file} is exempt with no reason`);
-  }
-  const exempt = new Set(EXEMPT.map((e) => e.file));
-  const guarded = GUARDED.filter((rel) => !exempt.has(rel));
-  const loaded = new Set<string>();
+test("a test reaches a shipped CLI only by type", () => {
   const wrong: string[] = [];
   for (const rel of WORKING_FILES.filter((r) => /^tests\/[^/]+\.ts$/.test(r))) {
     const text = read(rel);
     for (const m of text.matchAll(SPECIFIER)) {
       const target = path.posix.normalize(path.posix.join("tests", m[1] as string));
       const before = text.slice(0, m.index);
-      const typeOnly = TYPE_ONLY.test(before);
-      if (SHIPPED_CLIS.includes(target)) {
-        if (!typeOnly && (LOADED.test(before) || IMPORTED.test(before)))
-          wrong.push(`${rel}: ${target} (import its scripts/lib module)`);
-      } else if (guarded.includes(target)) {
-        if (LOADED.test(before)) loaded.add(target);
-        else if (IMPORTED.test(before) && !typeOnly)
-          wrong.push(`${rel}: ${target} (load it with loadScript from tests/load-script.ts)`);
-      }
+      if (SHIPPED_CLIS.includes(target) && IMPORTED.test(before) && !TYPE_ONLY.test(before))
+        wrong.push(`${rel}: ${target}`);
     }
   }
-  assert.deepEqual(wrong, []);
-  assert.deepEqual(
-    [...loaded].sort(),
-    [
-      ".claude/scripts/item-edit.mts",
-      ".claude/scripts/release-state.mts",
-      ".claude/scripts/scratch-clone.mts",
-      ".claude/scripts/test-path.mts",
-      "scripts/run-evals.mts",
-    ],
-    "loadScript serves only the repo-local guarded scripts",
-  );
-});
-
-/** Tests that reach the installer or tools module without isolate/isolatedSpawn, each with why. */
-const UNISOLATED: { file: string; why: string }[] = [
-  {
-    file: "tests/metrics-real-tools.test.ts",
-    why: "reads the real tools dir on purpose to find an installed mutator, and writes nothing there",
-  },
-  {
-    file: "tests/harry-dir-contract.test.ts",
-    why: "builds a stripped env per matrix case, with HOME and cwd under its own scratch dir, because it must set CLAUDE_CONFIG_DIR relative and empty",
-  },
-];
-const INSTALLER = ["tests/../scripts/lib/install-laws.mjs", "tests/../scripts/lib/tools.mjs"].map(
-  (p) => path.posix.normalize(p),
-);
-const SPAWNS_INSTALL = /["'](?:\.\.\/scripts\/)?install\.mjs["']/;
-const ISOLATED = /\bfrom\s*["']\.\/load-script\.ts["']/;
-
-test("a test that reaches the installer or the tools module runs isolated through tests/load-script.ts", () => {
-  for (const { why } of UNISOLATED) assert.ok(why.trim().length > 0);
-  const exempt = new Set(UNISOLATED.map((e) => e.file));
-  const reaching: string[] = [];
-  const wrong: string[] = [];
-  for (const rel of WORKING_FILES.filter((r) => /^tests\/[^/]+\.ts$/.test(r))) {
-    const text = read(rel);
-    const imports = [...text.matchAll(SPECIFIER)].some((m) => {
-      const target = path.posix.normalize(path.posix.join("tests", m[1] as string));
-      const before = text.slice(0, m.index);
-      return INSTALLER.includes(target) && IMPORTED.test(before) && !TYPE_ONLY.test(before);
-    });
-    if (!imports && !SPAWNS_INSTALL.test(text)) continue;
-    reaching.push(rel);
-    if (!exempt.has(rel) && !ISOLATED.test(text)) wrong.push(rel);
-  }
-  assert.deepEqual(wrong, [], "import isolate or isolatedSpawn from tests/load-script.ts");
-  for (const file of exempt)
-    assert.ok(reaching.includes(file), `${file} is exempt but reaches neither`);
+  assert.deepEqual(wrong, [], "import its scripts/lib module");
 });

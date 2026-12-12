@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { safeWrite, tempPathFor } from "../scripts/lib/atomic-write.mjs";
 import { run as initRun } from "../scripts/lib/init-ignore.mjs";
 import { run as installRun } from "../scripts/lib/install-laws.mjs";
-import { isolate, isolatedSpawn } from "./load-script.ts";
+import { isolate, isolatedSpawn } from "./isolate.ts";
 import { headingSection } from "./section.ts";
 import { fixtureGit, mirrorEnv } from "./tool-mirror.ts";
 

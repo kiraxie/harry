@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { run as initRun } from "../scripts/lib/init-ignore.mjs";
 import { toolClone, venvPython } from "../scripts/lib/tools.mjs";
+import { isolate, outerLocation } from "./isolate.ts";
 import {
   fakeBin,
   installCrapper,
@@ -26,7 +27,9 @@ import {
 
 const OVERLAY_SCRIPT = path.resolve(import.meta.dirname, "../src/lib/metrics/overlay-check.py");
 
+const restore = isolate(outerLocation());
 const REAL_MUTATOR_PYTHON = venvPython(toolClone("mutator"));
+restore();
 
 const NO_REAL_MUTATOR = existsSync(REAL_MUTATOR_PYTHON) ? false : "mutator is not installed";
 

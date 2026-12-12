@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { harryDir } from "../scripts/lib/harry-dir.mjs";
-import { isolate } from "./load-script.ts";
+import { isolate } from "./isolate.ts";
 
 const pluginRoot = fileURLToPath(new URL("..", import.meta.url));
 const GUARD = path.join(pluginRoot, "scripts", "secret-guard.mjs");

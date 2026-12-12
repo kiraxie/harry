@@ -13,10 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-
-import { loadScript } from "./load-script.ts";
-
-const { withoutWrapperDir } = await loadScript(() => import("../.claude/scripts/test-path.mts"));
+import { withoutWrapperDir } from "../.claude/scripts/test-path.mts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = path.join(repoRoot, ".claude/scripts/test-path.mts");

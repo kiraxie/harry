@@ -13,10 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-
-import { loadScript } from "./load-script.ts";
-
-const { apply, plan } = await loadScript(() => import("../.claude/scripts/item-edit.mts"));
+import { apply, plan } from "../.claude/scripts/item-edit.mts";
 
 const SCRIPT = fileURLToPath(new URL("../.claude/scripts/item-edit.mts", import.meta.url));
 
