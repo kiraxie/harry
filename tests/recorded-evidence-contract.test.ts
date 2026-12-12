@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readProse } from "./citations.ts";
+import { SHIPPED_MARKDOWN } from "./prose-dirs.ts";
 import { headingSection, outline, section } from "./section.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -12,6 +13,8 @@ const read = (rel: string): string => readFileSync(path.join(repoRoot, rel), "ut
 const EXECUTING = path.join("skills", "executing", "SKILL.md");
 const FINISHING = path.join("skills", "finishing", "SKILL.md");
 const RULES = path.join("references", "recorded-evidence.md");
+const CLAIM_MAP = path.join("references", "claim-evidence.md");
+const TIER_GATES = path.join("references", "tier-gates.md");
 
 const plain = (text: string): string => text.replace(/\s+/g, " ");
 
@@ -119,4 +122,37 @@ test("AC-4: every line form in the rule file's record table is a form executing 
   const written = lineForms(EXECUTING);
   for (const form of forms)
     assert.ok(written.includes(form), `executing does not write \`${form}\``);
+});
+
+const ROW_POINTER_RE =
+  /"([^"]+)" row of (?:the claim\/evidence map|`?references\/claim-evidence\.md\b)/g;
+
+const rowPointers = (): { rel: string; label: string }[] =>
+  SHIPPED_MARKDOWN.flatMap((rel) =>
+    readProse(rel, read(rel)).flatMap((block) =>
+      [...plain(block.text).matchAll(ROW_POINTER_RE)].map((m) => ({ rel, label: m[1] ?? "" })),
+    ),
+  );
+
+const mapLabels = (): string[] =>
+  headingSection(read(CLAIM_MAP), CLAIM_MAP, "## The map")
+    .split("\n")
+    .filter((line) => line.startsWith("|"))
+    .slice(2)
+    .map((line) => line.split("|")[1]?.trim() ?? "");
+
+test("AC-3: every pointer to a claim/evidence map row names one row the map holds", () => {
+  const pointers = rowPointers();
+  for (const rel of [FINISHING, TIER_GATES])
+    assert.ok(
+      pointers.some((pointer) => pointer.rel === rel),
+      `${rel} no longer points at a row of the claim/evidence map`,
+    );
+  const labels = mapLabels();
+  for (const { rel, label } of pointers)
+    assert.equal(
+      labels.filter((held) => held === label).length,
+      1,
+      `${rel} points at the "${label}" row; the map holds: ${labels.join(" | ")}`,
+    );
 });

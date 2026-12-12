@@ -81,8 +81,9 @@ for the user, and the ruling on it; resuming stops on one not yet ruled), the
 `metrics started` line (a run with no outcome line after it is classified by what it
 left before anything else runs), the lines that say where an unfinished review stands
 at HEAD — `suite at`, `metrics at`, `review report` and `review: one lane ran`
-(resuming reads them in a set order, so nothing recorded is run again; `skills/finishing/SKILL.md`
-**Verify tests first** also reads `suite at`, to cite a run of the tree it finishes), adjudication
+(resuming reads them in a set order, so nothing recorded is run again; the claim/evidence
+map HARRY.md **Evidence** points to says when a `suite at` line stands in for a fresh run,
+and `skills/finishing/SKILL.md` **Verify tests first** cites it on those terms), adjudication
 rulings, and the **leave as is**
 records (below), which `/debt` reads from the archive. `small fix: <what> (commit <sha7>)`
 is a log line only; no rule reads it back.

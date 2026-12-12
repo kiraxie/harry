@@ -2,8 +2,8 @@
 
 **Core principle: evidence before claims, always.** No completion claim without fresh
 verification evidence — run the command, read the output (exit code, failure count), *then*
-claim. If you haven't run the verification in this message, you cannot claim it passes; for
-tests, the map's Tests pass row also accepts a recorded run of the exact tree.
+claim. If you haven't run the verification in this message, you cannot claim it passes,
+unless the claim's row in the map names other evidence it accepts.
 
 ## The map
 
