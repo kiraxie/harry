@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -13,13 +14,12 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { fences, readProse } from "./citations.ts";
+import { LINE_END_RE } from "./lines.ts";
+import { headingSection } from "./section.ts";
 
-const GUARD = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "scripts",
-  "secret-guard.mjs",
-);
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const GUARD = path.join(ROOT, "scripts", "secret-guard.mjs");
 
 const scratch = realpathSync(mkdtempSync(path.join(os.tmpdir(), "secret-guard-")));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -339,6 +339,33 @@ describe("secret-guard lets a key-only read of a maskable file through", () => {
     const reason = output(invoke("cat .env")).permissionDecisionReason;
     assert.ok(reason.includes(`grep -oE ${ENV_KEYS} <files>`), reason);
   });
+
+  const grepCommands = (rel: string, body: string): string[] =>
+    [
+      ...readProse(rel, body).flatMap((block) => block.code.map((span) => span.value)),
+      ...fences(body).flatMap((fence) => fence.text.split(LINE_END_RE).map((line) => line.trim())),
+    ].filter((code) => code.startsWith("grep "));
+
+  const taught: [string, string, string][] = [
+    ["HARRY.md", "## Secrets", "<files>"],
+    ["README.md", "## Secret guard", ".env"],
+  ];
+  for (const [rel, heading, operand] of taught) {
+    test(`passes every grep command ${rel} teaches, reading .env`, () => {
+      const text = readFileSync(path.join(ROOT, rel), "utf8");
+      const commands = grepCommands(rel, headingSection(text, rel, heading));
+      assert.ok(commands.length > 0, `${rel} "${heading}" holds no grep command`);
+      for (const written of commands) {
+        const command = written.replace(operand, ".env");
+        assert.ok(
+          command.split(/\s+/).includes(".env"),
+          `${rel} "${heading}" holds a grep command that does not name .env: ${written}`,
+        );
+        const result = invoke(command, baseEnv(), "auto");
+        assert.equal(decision(result), "none", `${rel} "${heading}" teaches: ${written}`);
+      }
+    });
+  }
 });
 
 describe("secret-guard reads its config file", () => {
