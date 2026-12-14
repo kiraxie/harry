@@ -1,10 +1,20 @@
 ---
-description: Set up or resync harry here — wire the resident laws into your global instructions, add the .gitignore block, and offer to migrate legacy spec/plan docs. Re-run after updating the plugin or editing HARRY.md to resync. --remove strips this project's .gitignore block (laws stay).
+description: Set up or resync harry here — wire the resident laws into your global instructions, add the .gitignore block, offer to migrate legacy spec/plan docs, and bring older items to the current item-store shape. Re-run after updating the plugin or editing HARRY.md to resync. --remove strips this project's .gitignore block (laws stay).
 argument-hint: '[--tools] [--remove] [--force] [targetDir]'
-allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/install.mjs":*), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/init.mjs":*), Glob, Grep, Read, Write, Edit, AskUserQuestion
+allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/install.mjs":*), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/init.mjs":*), Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store:*), Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" item-rows:*), Glob, Grep, Read, Write, Edit, AskUserQuestion
 ---
 
 Raw slash-command arguments: `$ARGUMENTS`
+
+`references/…` paths below are under `${CLAUDE_PLUGIN_ROOT}`.
+
+Before any look at `.local/`, open `references/doc-types.md` with the Read tool and resolve
+the store as the "A slash command reaches the store through file tools" bullet of
+`references/doc-types.md` **Naming & location** says, with this store line, adding the
+target dir when `$ARGUMENTS` names one:
+`node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store [targetDir]`.
+Phase 3 and Phase 4 read and write the store under the `.local` it prints. A non-zero exit
+skips Phases 3 and 4, its output reported; Phases 1 and 2 still run.
 
 ## Phase 1 — Resident laws
 
@@ -64,8 +74,16 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/init.mjs" $ARGUMENTS
 
 ## The workflow lives in a reference file
 
-What that command does, and the whole of **Phase 3 — Legacy migration**, live in
+What that command does, and the whole of **Phase 3 — Legacy migration** and
+**Phase 4 — Item-store migration**, live in
 **`${CLAUDE_PLUGIN_ROOT}/references/sync-migration.md`**.
+
+Phase 4's scan runs the item-store reader, adding the target dir when `$ARGUMENTS`
+names one:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" item-rows [targetDir]
+```
 
 **Read that file now and follow it.** The invocation surface is `$ARGUMENTS` above
 (`--remove`, `--force`, an optional target dir), and this command's `allowed-tools`

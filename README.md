@@ -43,11 +43,13 @@ with a Claude Code built-in — `/harry:review` —
 (`/harry:sync`, `/harry:ask`, `/harry:debate`, `/harry:debt`, `/harry:audit`, `/harry:grill`, `/harry:rethink`, `/harry:refactor`, `/harry:retro`, `/harry:leftovers`, `/harry:recap`, `/harry:triage`, `/harry:wait-what`, `/harry:next`)
 accept the bare name when unambiguous.
 
-`/harry:sync` does three things: deploys harry's resident laws (`HARRY.md`, which
+`/harry:sync` does four things: deploys harry's resident laws (`HARRY.md`, which
 ships with the plugin) as a snapshot to `~/.claude/harry/HARRY.md` and wires an
 `@`-import to it into your global `~/.claude/CLAUDE.md` so they apply every
-session (both under `$CLAUDE_CONFIG_DIR` instead when that is set); adds harry's `.gitignore` block to this project; and offers to migrate
-any legacy spec/plan docs into harry's format. Run it once per project to set up,
+session (both under `$CLAUDE_CONFIG_DIR` instead when that is set); adds harry's `.gitignore` block to this project; offers to migrate
+any legacy spec/plan docs into harry's format; and brings an existing item store
+to the current item shape once, writing only the rows you accept and recording the
+shape in `.local/STORE.md`. Run it once per project to set up,
 and again any time the plugin updates or `HARRY.md` changes — the laws step is
 idempotent, so re-runs elsewhere are no-ops. (`/harry:sync --remove` strips this
 project's `.gitignore` block; the global laws stay, and `pnpm run install-laws --remove`
@@ -79,7 +81,7 @@ Claude-native or local scripts.
 | `/harry:grill <topic>` | Adversarial interview that stress-tests a plan, decision, or idea — every decision settled, deferred, or surfaced; closes on a residue manifest |
 | `/harry:rethink <subsystem>` | Rethink a subsystem from scratch — an independent design from your brief alone, compared with the current design, then a direction and an incremental path |
 | `/harry:refactor <audit findings \| items>` | Carry out picked refactors without changing behavior — each item confirmed, an approved guard-test list proven to catch a break, then built through the pipeline |
-| `/harry:sync [--tools] [--remove] [--force]` | Set up or resync harry here — wire the resident laws, add the `.gitignore` block, migrate legacy spec/plan docs; `--tools` installs the metrics tools |
+| `/harry:sync [--tools] [--remove] [--force]` | Set up or resync harry here — wire the resident laws, add the `.gitignore` block, migrate legacy spec/plan docs and the item store; `--tools` installs the metrics tools |
 | `/harry:retro` | Look back on the current session for what in the agent's environment slowed or misled it; ranked proposals, the kept ones filed as backlog items. Typed by you only — the model never starts it |
 | `/harry:leftovers` | Before you close a session, list what it left undone — open questions, deferred work, `DEBT:` markers with no ceiling — and the git state it leaves (uncommitted changes, unpushed commits, worktrees); the leftovers you keep are recorded. Typed by you only — the model never starts it |
 | `/harry:recap` | After a break, recap what the current unit built or fixed, where the work stands, the decisions waiting on you and the next step — from the conversation when there is one, plus the item and git; writes nothing. Typed by you only — the model never starts it |

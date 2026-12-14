@@ -52,6 +52,7 @@ export const KNOWN_FLAGS: Record<string, ReadonlySet<string>> = {
     "max-mutants",
   ]),
   store: new Set(),
+  "item-rows": new Set(),
 };
 
 export function assertKnownFlags(command: string, flags: Record<string, string | boolean>): void {

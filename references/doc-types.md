@@ -9,6 +9,13 @@ the `## In flight` list; completion appends one line to `HISTORY.md`. This
 reference is the full item format, milestone semantics, and lifecycle. **Read this whenever you create, graduate, or archive any
 `.local/` item.**
 
+`.local/STORE.md` records the store's item shape, as frontmatter `shape: <n>`; `shape: 0`
+means no shape. Only `/sync` writes it — its item-store migration the shape it brings the
+store to, its legacy migration `shape: 0` before it writes an item
+(`references/sync-migration.md` **Phase 3** and `references/sync-migration.md`
+**Phase 4**) — and `companion item-rows`
+reads it: a store at the current shape is not migrated again.
+
 ## The item model
 
 One work unit = one `.md` file that accumulates sections as it matures and
@@ -76,7 +83,7 @@ After it comes where in that source the line sat and when, a sha or a date. For 
 (2026-10-27):`, `From /debt's DEBT: row at src/cache.ts:40 (2026-10-27):`, `From
 /distill's ruling on anthropics/skills (2026-10-27):`, `From fix/init-typo's leftover
 check (abc1234):`. Lines ruled into one new item each keep their own block. `/sync`'s
-migration is the exception (**Writers**, below; its `## Notes` is set in
+legacy migration is the exception (**Writers**, below; its `## Notes` is set in
 `references/sync-migration.md` **Phase 3**, Step A0's case 3).
 
 `### Acceptance criteria` is a numbered `AC-1, AC-2, …` list. Each AC is an
@@ -266,7 +273,7 @@ milestone edit.
   line, removes its `## In flight` line and flips its `INDEX.md` item line
   to backlog; the file does not move.
 - **Already recorded**: before **Similar backlog items** below, a writer — the Follow-ups
-  flush (**Follow-ups flush**, above) and `/sync`'s migration (**Writers**, below)
+  flush (**Follow-ups flush**, above) and `/sync`'s legacy migration (**Writers**, below)
   excepted — checks whether an open item (backlog or active) already holds the line — in
   its `## Notes`, its `## Why / What` or its `## Follow-ups`. The item the writer is
   itself finishing, or the item the leftover check (`references/leftover-check.md`) runs
@@ -277,7 +284,7 @@ milestone edit.
   whatever line the text has moved to — and its `<gist>` the same words. A line already
   held takes no ruling and nothing is filed for it; each writer says how it shows one.
 - **Similar backlog items**: a writer about to open a new `status: backlog` item,
-  `/sync`'s migration (**Writers**, below) and the Follow-ups flush
+  `/sync`'s legacy migration (**Writers**, below) and the Follow-ups flush
   (**Follow-ups flush**, above) excepted, first looks for a similar one — an open
   `status: backlog` item whose work would land in the same unit: the same files, or
   the same rule. Found → the line is
@@ -295,7 +302,7 @@ milestone edit.
   from the line's marker (**Ruled-backlog marker**, below).
 - **Writers**: who adds work to the store besides the flush and the discard.
   - Backlog items are also created directly by these writers. Each one but `/sync`'s
-    migration goes through **Similar backlog items** above.
+    legacy migration goes through **Similar backlog items** above.
     - brainstorming's residue manifest, at design time, for a destination-outside line
       the user names as a backlog item;
     - `/grill`'s residue manifest, for a line the user names as a backlog item;
@@ -305,7 +312,8 @@ milestone edit.
     - `/debt`, on request, for its rows that need acting on and for its sweep candidates;
     - `/retro`, for a candidate the user keeps;
     - finishing's lessons offer, for a check the user keeps;
-    - a writer asked to record a task on a milestone (**Milestone items**, above);
+    - a writer asked to record a task on a milestone (**Milestone items**, above), `/sync`'s
+      item-store migration splitting a container's tasks out among them;
     - `/sync`'s legacy migration, for an old backlog or research file — the one writer
       here outside **Similar backlog items**: it opens one item per legacy file and never
       merges.

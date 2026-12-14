@@ -303,6 +303,12 @@ interface KnownFlagCase {
 
 const KNOWN_FLAG_CASES: KnownFlagCase[] = [
   {
+    name: "item-rows rejects the removed written flag",
+    command: "item-rows",
+    flags: { written: "x" },
+    throws: /Unknown flag --written for 'item-rows'/,
+  },
+  {
     name: "review accepts its own flags",
     command: "review",
     flags: { base: "main", reasoning: "high", context: "@-" },
@@ -390,7 +396,14 @@ for (const c of KNOWN_FLAG_CASES) {
 }
 
 test("KNOWN_FLAGS lists exactly the live commands (status is retired)", () => {
-  assert.deepEqual(Object.keys(KNOWN_FLAGS).sort(), ["ask", "metrics", "review", "setup", "store"]);
+  assert.deepEqual(Object.keys(KNOWN_FLAGS).sort(), [
+    "ask",
+    "item-rows",
+    "metrics",
+    "review",
+    "setup",
+    "store",
+  ]);
 });
 
 // Generative: a newly added command must accept --help too.

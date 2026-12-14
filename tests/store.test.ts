@@ -114,3 +114,22 @@ test("store outside a git repository fails and prints no store line", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("store with a target dir, run from outside any repo, prints the target worktree's main store", () => {
+  withRepoAndWorktree((main, worktree) => {
+    const outside = realpathSync(mkdtempSync(path.join(os.tmpdir(), "harry-store-cwd-")));
+    try {
+      const res = spawnSync(process.execPath, [CLI, "store", worktree], {
+        cwd: outside,
+        encoding: "utf8",
+      });
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(res.stdout.trimEnd().split("\n"), [
+        `store: ${path.join(main, ".local")} (missing)`,
+        "index: missing",
+      ]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});

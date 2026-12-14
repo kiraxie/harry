@@ -14,9 +14,9 @@ const DOC_TYPES = "references/doc-types.md";
 const MENTION = /status: backlog|## Follow-ups/;
 
 // The writers doc-types' Writers bullet must name, the sentences that open a backlog
-// item and so cite the Similar backlog items rule, and /sync's migration, which doc-types
-// puts outside that rule. The Follow-ups flush is outside it too but stays off
-// OUTSIDE_SIMILAR: its bullet cites the rule by design, for where a target came from.
+// item and so cite the Similar backlog items rule, and /sync's legacy migration, which
+// doc-types puts outside that rule.
+// /sync's item-store migration (Phase 4) is not outside it: it lands tasks by Milestone items.
 const WRITERS = [
   "brainstorming's residue manifest",
   "an author copying in a Non-Goal",
@@ -33,6 +33,7 @@ const WRITERS = [
   "finishing's lessons offer, for a check the user keeps",
   "a writer asked to record a task on a milestone",
   "`/sync`'s legacy migration",
+  "`/sync`'s item-store migration splitting a container's tasks out",
 ];
 
 const WRITER_RULES = ["Follow-ups flush", "Active → backlog (discard)"];
@@ -75,7 +76,15 @@ const SIMILAR_SITES: { file: string; snippet: string }[] = [
   { file: "references/doc-types.md", snippet: "the task lands in a member item, opened as" },
 ];
 
-const OUTSIDE_SIMILAR = ["references/sync-migration.md"];
+const SYNC_MIGRATION = "references/sync-migration.md";
+const legacyMigration = (): string =>
+  flat(
+    headingSection(
+      read(SYNC_MIGRATION),
+      SYNC_MIGRATION,
+      "## Phase 3 — Legacy migration (agent-driven)",
+    ),
+  );
 
 const BLOCK_START = /^\s*(?:$|#|[-*] |\d+\. |[a-z]\. |\||```|<!--)/;
 
@@ -160,18 +169,17 @@ test("every site that writes a backlog item's Notes entry cites The item model",
       ["references/debt-audit.md", "row as a `status: backlog` item"],
       ["commands/retro.md", "A kept candidate is filed as a `status: backlog` item"],
       ["skills/finishing/SKILL.md", "A check the user keeps is filed as a `status: backlog` item"],
+      ["references/sync-migration.md", "A member item the row opens is `status: backlog`"],
     ].map(([file, snippet]) => [file, flat(mentions(file).find((s) => s.includes(snippet)) ?? "")]),
   ];
   const uncited = sites.filter(([, text]) => !text.includes(ITEM_MODEL)).map(([site]) => site);
   assert.deepEqual(uncited, [], `these sites no longer cite ${ITEM_MODEL}`);
 });
 
-test("/sync's migration, outside the Similar backlog items rule, never names it", () => {
-  const citing = OUTSIDE_SIMILAR.filter((f) => flat(read(f)).includes(SIMILAR));
-  assert.deepEqual(
-    citing,
-    [],
-    `these files name ${SIMILAR} though doc-types' Writers puts them outside it`,
+test("/sync's legacy migration, outside the Similar backlog items rule, never names it", () => {
+  assert.ok(
+    !legacyMigration().includes(SIMILAR),
+    `${SYNC_MIGRATION} Phase 3 names ${SIMILAR} though doc-types' Writers puts it outside it`,
   );
 });
 
@@ -226,6 +234,24 @@ test("every site that writes or reads the ruled-backlog marker cites its bullet"
 const DEBT_AUDIT = "references/debt-audit.md";
 const LEGACY_BLOCK = "is a block too";
 const CITES_ITEM_MODEL = /references\/doc-types\.md`? The item model/;
+
+const LEAD_LINE = /`From <[^`]*:`/;
+const BLOCKQUOTE = "as a `>` blockquote";
+
+test("every shipped sentence that sets a Notes entry's From lead line says the quote is a blockquote", () => {
+  const model = flat(headingSection(read(DOC_TYPES), DOC_TYPES, "## The item model"));
+  assert.ok(
+    model.includes(`then the quote ${BLOCKQUOTE}`),
+    `${ITEM_MODEL} no longer sets the blockquote`,
+  );
+  const loose = SHIPPED_MARKDOWN.filter((f) => f !== DOC_TYPES).flatMap((file) =>
+    sentences(read(file))
+      .map(flat)
+      .filter((s) => LEAD_LINE.test(s) && !s.includes(BLOCKQUOTE))
+      .map((s) => `${file}: ${s.slice(0, 120)}`),
+  );
+  assert.deepEqual(loose, [], `say the quote is ${BLOCKQUOTE}, as ${ITEM_MODEL} sets`);
+});
 
 test("a Notes quote with an older lead line is a block, defined only in The item model", () => {
   const model = flat(headingSection(read(DOC_TYPES), DOC_TYPES, "## The item model"));
@@ -292,9 +318,9 @@ test("every writer that skips an already-recorded line cites the Already recorde
 });
 
 const ALREADY_EXCEPTS =
-  /the Follow-ups flush \(Follow-ups flush, above\) and `\/sync`'s migration \(Writers, below\) excepted/;
+  /the Follow-ups flush \(Follow-ups flush, above\) and `\/sync`'s legacy migration \(Writers, below\) excepted/;
 
-test("the Already recorded rule excepts the flush and /sync's migration, and neither names it", () => {
+test("the Already recorded rule excepts the flush and /sync's legacy migration, and neither names it", () => {
   const bullets = lifecycleBullets();
   assert.match(
     bullets.get(ALREADY) ?? "",
@@ -305,8 +331,10 @@ test("the Already recorded rule excepts the flush and /sync's migration, and nei
     !(bullets.get("Follow-ups flush") ?? "").includes(ALREADY),
     `the Follow-ups flush names ${ALREADY} though the bullet excepts it`,
   );
-  const citing = OUTSIDE_SIMILAR.filter((f) => flat(read(f)).includes(ALREADY));
-  assert.deepEqual(citing, [], `these files name ${ALREADY} though the bullet excepts them`);
+  assert.ok(
+    !legacyMigration().includes(ALREADY),
+    `${SYNC_MIGRATION} Phase 3 names ${ALREADY} though the bullet excepts it`,
+  );
 });
 
 const LEFTOVER_CHECK = "references/leftover-check.md";

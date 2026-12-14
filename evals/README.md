@@ -711,9 +711,9 @@ here is written only when the user names the behavior as load-bearing.
 - one question per message; a list the user has seen counts as one, separate decisions arriving at once do not
 
 **Backlog writers and the review door**
-- doc-types owns the Notes entry's shape, the superseded-AC rule and the ruled-backlog marker forms; a kept Non-Goal is ruled in the residue manifest; /sync's migration and the Follow-ups flush are the writers outside the Similar rule
+- doc-types owns the Notes entry's shape, the superseded-AC rule and the ruled-backlog marker forms; a kept Non-Goal is ruled in the residue manifest; /sync's legacy migration and the Follow-ups flush are the writers outside the Similar rule
 - the review door documents each flag's file, that it needs `--base`, what it excludes, that an empty range fails the handed modes, and what `--context` must not carry
-- `/sync`'s shared Phase 2 stops on init's non-zero exit before Phase 3
+- `/sync`'s shared Phase 2 stops on init's non-zero exit before Phases 3 and 4
 - `/release` passes `--start` to the state script, takes the latest tag from it, and greps with its token boundary, never `grep -w`
 - the referee's card points at the fix-check reference; /distill writes under the resolved store, never a bare `.local/`; doc-types says to set up or confirm `.local/` when a project has none
 - the /grill and /wait-what doors restate nothing of the technique they point at; brainstorming and tier-gates restate nothing of grilling.md's exit gate or re-walk; doc-types' template and brainstorming re-list no Follow-ups source

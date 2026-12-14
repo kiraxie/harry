@@ -42,6 +42,16 @@ const WILDCARD_ALLOWLIST: { file: string; rule: string; reason: string }[] = [
     reason: "the plugin's own .gitignore writer; writing it is the command's job",
   },
   {
+    file: "commands/sync.md",
+    rule: ownScript('dist/companion.cjs" store:*'),
+    reason: "the plugin's own read-only store lookup; the target dir varies",
+  },
+  {
+    file: "commands/sync.md",
+    rule: ownScript('dist/companion.cjs" item-rows:*'),
+    reason: "the plugin's own read-only item-store reader; the target dir varies",
+  },
+  {
     file: "commands/audit.md",
     rule: ownScript('dist/companion.cjs" metrics:*'),
     reason:

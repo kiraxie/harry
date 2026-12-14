@@ -129,7 +129,9 @@ test("the store's file-tool form has one home, and exactly the commands that pre
   for (const phrase of own)
     assert.deepEqual(restaters(phrase), [], `the file-tool form is restated outside doc-types`);
   const holders = proseFiles.filter((rel) =>
-    (raw(rel).match(FRONTMATTER)?.[1] ?? "").includes(`Bash(${STORE_LINE})`),
+    [`Bash(${STORE_LINE})`, `Bash(${STORE_LINE}:*)`].some((rule) =>
+      (raw(rel).match(FRONTMATTER)?.[1] ?? "").includes(rule),
+    ),
   );
   assert.ok(holders.length > 0, "no command pre-approves the store line");
   assert.deepEqual(
