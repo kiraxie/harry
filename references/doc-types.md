@@ -1,8 +1,8 @@
 # `.local/` Item Store
 
 harry keeps work products as items under `.local/items/` (backlog + active)
-and `.local/archive/` (done), plus two tracking files (`INDEX.md`,
-`HISTORY.md`). A work unit is one item: `status: backlog → active → done`,
+and `.local/archive/` (done), plus three tracking files (`INDEX.md`,
+`HISTORY.md`, `STORE.md`). A work unit is one item: `status: backlog → active → done`,
 where `active` holds `## Why / What` (ending in its acceptance criteria) and an
 append-only `## Progress`; `INDEX.md` maps active and backlog work and opens with
 the `## In flight` list; completion appends one line to `HISTORY.md`. This
