@@ -188,8 +188,12 @@ never Critical. In a fresh review, acknowledge what was done well before listing
   for one pass is reviewed in passes — say so in the report.
 - **Metrics facts are answered line by line.** When the review is handed a metrics facts
   file (`skills/executing/SKILL.md` **Steps**), every hit in it — a dryer pair, a crapper
-  line, a mutator survivor — gets a finding at the severity this rubric sets, or one line
-  in the report saying why it is not one (an equivalent mutant, an incidental shape match).
+  line, a mutator survivor, a file under a `Not measured:` list of mutator's section —
+  gets a finding at the severity this rubric sets, or one line in the report saying why it
+  is not one (an equivalent mutant, an incidental shape match, a file whose tests need what
+  mutator's worker does not link, such as a build output or a `.venv`). The line for a file
+  under `Not measured:` names the cause its output shows; a cause in the test command, the
+  environment it sets or how it calls its runner is a finding.
   A tool marked not installed, skipped or failed is not a hit. The numbers are evidence
   for a judgment, not a merge gate.
 - **A review beside a metrics run reads only.** A review told that metrics is running in

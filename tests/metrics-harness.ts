@@ -159,6 +159,9 @@ export const BAD_ANSWERS: Record<string, string> = {
   "unknown-baseline": '{"baseline": "maybe", "canary": "fail", "tail": ""}\n',
   "unknown-canary": '{"baseline": "pass", "canary": "", "tail": ""}\n',
   "no-tail": '{"baseline": "pass", "canary": "fail"}\n',
+  "no-tests": '{"baseline": "pass", "canary": "fail", "tail": "", "tests": null}\n',
+  "files-without-command":
+    '{"baseline": "pass", "canary": "fail", "tail": "", "tests": {"files": ["t/a.test.ts"]}}\n',
   null: "null\n",
 };
 
@@ -168,9 +171,16 @@ export const BAD_ANSWERS: Record<string, string> = {
  * the canary green, `// overlay crash` exits 1 printing nothing,
  * `// overlay interrupt` sends SIGINT to its process group, and
  * `// overlay prints <name>` exits 0 printing BAD_ANSWERS[name]; any other passes.
+ * A passing file's mutants run the whole suite, or with `// overlay covering` the
+ * two test files COVERING names first.
  */
+export const COVERING = {
+  files: ["tests/a.test.ts", "tests/b.test.ts"],
+  command: "(npm test tests/a.test.ts tests/b.test.ts) && (npm test)",
+};
 const OVERLAY_FROM_MARKERS = `
 const BAD_ANSWERS = ${JSON.stringify(BAD_ANSWERS)};
+const COVERING = ${JSON.stringify(COVERING)};
 const [, groupRoot, file] = args;
 const text = fs.readFileSync(path.resolve(groupRoot, file), "utf8");
 if (text.includes("// overlay interrupt")) { process.kill(0, "SIGINT"); setTimeout(() => {}, 5000); return; }
@@ -178,10 +188,15 @@ if (text.includes("// overlay crash")) { process.stderr.write("Traceback: overla
 const bad = text.match(/\\/\\/ overlay prints (\\S+)/);
 if (bad) { process.stdout.write(BAD_ANSWERS[bad[1]]); process.exit(0); }
 const answer = text.includes("// overlay baseline-fail")
-  ? { baseline: "fail", canary: "fail", tail: "not ok 1 - reads dist/x.txt\\nENOENT: dist/x.txt" }
+  ? { baseline: "fail", canary: "fail", tail: "not ok 1 - reads dist/x.txt\\nENOENT: dist/x.txt", tests: null }
   : text.includes("// overlay unseen")
-    ? { baseline: "pass", canary: "pass", tail: "" }
-    : { baseline: "pass", canary: "fail", tail: "Error: harry-overlay-canary" };
+    ? { baseline: "pass", canary: "pass", tail: "", tests: null }
+    : {
+        baseline: "pass",
+        canary: "fail",
+        tail: "Error: harry-overlay-canary",
+        tests: text.includes("// overlay covering") ? COVERING : { why: "no test file was named:\\nsee the log" },
+      };
 process.stdout.write(JSON.stringify(answer) + "\\n");
 `;
 
@@ -363,7 +378,8 @@ exit 0
  * of the token). Like the real tool, `--lines` keeps only sites on those line
  * numbers in every handed file, `--scan` lists the sites in the real format and
  * writes nothing, and an uncovered site gets no outcome under existing coverage.
- * A run handed a file marked `// mutator interrupt` sends SIGINT to its process group.
+ * A run handed a file marked `// mutator interrupt` sends SIGINT to its process group, and
+ * one marked `// mutator red` exits as the real tool does when the baseline fails.
  */
 export const MUTATOR_FROM_MARKERS = `
 const skip = new Set(["--root", "--test-command", "--max-workers", "--lines"]);
@@ -383,6 +399,7 @@ for (const f of files) {
     continue;
   }
   if (text.includes("// mutator interrupt")) { process.kill(0, "SIGINT"); setTimeout(() => {}, 5000); return; }
+  if (text.includes("// mutator red")) { process.stderr.write("baseline failed\\nflaky: 1 of 9\\n"); process.exit(2); }
   const outcomes = [];
   for (const { m } of sites) {
     if (m[3] === "uncovered" && covered) continue;

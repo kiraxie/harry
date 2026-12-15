@@ -476,7 +476,7 @@ function overlayImports(): { module: string; names: string[] }[] {
   }));
 }
 
-const PIN_MOVED = `the mutator pin moved: re-read worker_count (workers.py), the per-invocation baseline cache (cli.py) and its (command, cwd) key (engine.py) at the new commit, update runCost in src/lib/metrics/mutator.ts and the executing skill's Workers bullet to match; check that src/lib/metrics/overlay-check.py's imports (${overlayImports()
+const PIN_MOVED = `the mutator pin moved: re-read worker_count (workers.py) at the new commit, update runCost in src/lib/metrics/mutator.ts and the executing skill's Workers bullet to match; check that src/lib/metrics/overlay-check.py's imports (${overlayImports()
   .map((i) => `${i.names.join(", ")} from ${i.module}`)
   .join(
     "; ",

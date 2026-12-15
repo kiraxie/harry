@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { parseEdn } from "./edn.ts";
+import { rethrowInterrupt } from "./interrupt.ts";
 import { byPath } from "./scope.ts";
 import { failureTail, runTool, type Tool } from "./tools.ts";
 
@@ -29,9 +30,6 @@ export interface MutatorRun {
   lines: number[] | null;
   maxWorkers: number | null;
 }
-
-/** A site's identity: its file and line. */
-const siteKey = (s: Site) => `${s.file}:${s.line}`;
 
 function lineAt(dir: string, file: string, byte: number): number {
   const buf = readFileSync(path.join(dir, file));
@@ -171,102 +169,81 @@ export function renderSurvivor(s: Outcome, where: string): string {
   return `- ${where} ${mutation} in ${fn}`;
 }
 
-export interface ChangedScan {
-  /** Every site the scan lists: the changed files' sites on any changed line number of the dir. */
-  scanned: Site[];
-  /** The scanned sites on a line their own file changed. */
-  onChanged: Site[];
-}
-
 /**
- * Scans the files in `changedByFile` (relative to `dir`, each with its changed
- * lines). Mutator takes one `--lines` set for every handed file, so the scan
- * hands the union and `onChanged` keeps each file's own changed lines.
+ * The sites on the lines each file in `changedByFile` (relative to `dir`) changed.
+ * Mutator takes one `--lines` set for every handed file, so the scan hands the
+ * union and only each file's own changed lines are kept.
  */
 export function scanChanged(
   tool: Tool,
   dir: string,
   changedByFile: Map<string, Set<number>>,
-): ChangedScan {
+): Site[] {
   const files = [...changedByFile].filter(([, lines]) => lines.size > 0).map(([f]) => f);
   const on = (file: string) => changedByFile.get(file) ?? new Set<number>();
   const lines = [...new Set(files.flatMap((f) => [...on(f)]))].sort((a, b) => a - b);
-  const scanned = scanSites(tool, dir, files, lines);
-  return { scanned, onChanged: scanned.filter((s) => on(s.file).has(s.line)) };
+  return scanSites(tool, dir, files, lines).filter((s) => on(s.file).has(s.line));
 }
 
-/** What a run hands mutator for `selected`: the files holding one, and the line numbers they sit on. */
-function handed(selected: Site[]): { files: string[]; lines: number[] } {
-  return {
-    files: [...new Set(selected.map((s) => s.file))].sort(byPath),
-    lines: [...new Set(selected.map((s) => s.line))].sort((a, b) => a - b),
-  };
+function sitesByFile(sites: Site[]): Map<string, Site[]> {
+  const out = new Map<string, Site[]>();
+  for (const site of sites) {
+    const own = out.get(site.file);
+    if (own === undefined) out.set(site.file, [site]);
+    else own.push(site);
+  }
+  return out;
 }
+
+export type FileRun = { file: string; sites: number } & (
+  | { outcomes: Outcome[] }
+  | { failed: string }
+);
 
 /**
- * Per file handed for `selected`, the scanned sites mutator executes: one
- * `--lines` set serves every handed file, so a file also runs its sites on line
- * numbers that carry a selected site only in another handed file.
+ * Runs mutator on the `selected` sites, one call per file: a call takes one test
+ * command and one `--lines` set.
  */
-function handOff(scanned: Site[], selected: Site[]): Map<string, number> {
-  const { files, lines } = handed(selected);
-  const executed = new Map<string, number>(files.map((f) => [f, 0]));
-  const onLine = new Set(lines);
-  for (const s of scanned) {
-    const n = executed.get(s.file);
-    if (n !== undefined && onLine.has(s.line)) executed.set(s.file, n + 1);
-  }
-  return executed;
-}
-
-export interface SelectedRun {
-  /** Only the outcomes of the selected sites. */
-  outcomes: Outcome[];
-  /** Per file mutator ran, the outcomes it recorded, off-line sites included. */
-  executedPerFile: Map<string, number>;
-}
-
-/** Runs mutator on the `selected` sites; nothing runs when none is selected. */
 export function runSelected(
   tool: Tool,
   dir: string,
   selected: Site[],
   coverage: boolean,
-  opts: Omit<MutatorRun, "lines">,
-): SelectedRun {
-  const { files, lines } = handed(selected);
-  const all = files.length === 0 ? [] : runMutator(tool, dir, files, coverage, { ...opts, lines });
-  const wanted = new Set(selected.map(siteKey));
-  return {
-    outcomes: all.filter((o) => wanted.has(siteKey(o))),
-    executedPerFile: new Map(files.map((f) => [f, all.filter((o) => o.file === f).length])),
-  };
+  testCommandOf: (file: string) => string | null,
+  maxWorkers: number | null,
+): FileRun[] {
+  return [...sitesByFile(selected)].map(([file, sites]) => {
+    const lines = [...new Set(sites.map((s) => s.line))].sort((a, b) => a - b);
+    const testCommand = testCommandOf(file);
+    const ran = { file, sites: sites.length };
+    try {
+      const opts = { testCommand, lines, maxWorkers };
+      return { ...ran, outcomes: runMutator(tool, dir, [file], coverage, opts) };
+    } catch (err) {
+      rethrowInterrupt(err);
+      return { ...ran, failed: (err as Error).message.trim() };
+    }
+  });
 }
 
 /**
  * Mutator's worker rule for one file (`worker_count` in its workers.py): the
  * fewest of the sites, the cores and an explicit --max-workers; each round runs
- * one mutant per worker. A file with nothing executed takes no worker.
+ * one mutant per worker.
  */
-function roundsPerFile(
-  executed: number,
-  maxWorkers: number | null,
-  cores: number,
-): { workers: number; rounds: number } {
-  if (executed === 0) return { workers: 0, rounds: 0 };
-  const workers = Math.max(1, Math.min(executed, cores, maxWorkers ?? cores));
-  return { workers, rounds: Math.ceil(executed / workers) };
+function fileCost(sites: number, maxWorkers: number | null, cores: number): FileCost {
+  const workers = Math.max(1, Math.min(sites, cores, maxWorkers ?? cores));
+  return { workers, rounds: Math.ceil(sites / workers) };
 }
 
 /**
  * The mutator commit `runCost`, `mutatorCores` and the overlay check were read at.
- * `runCost` and `mutatorCores` copy three scheduling facts from it: workers per file
- * are `worker_count` (workers.py:75, sized by `os.cpu_count()`); files run one at a
- * time, with one baseline cache per invocation (cli.py:531); a baseline is cached by
- * command and cwd (engine.py:191). The executing skill's Workers bullet restates them.
+ * `runCost` and `mutatorCores` copy one scheduling fact from it: workers per file are
+ * `worker_count` (workers.py:75, sized by `os.cpu_count()`). The executing skill's
+ * Workers bullet restates it.
  * The overlay check (src/lib/metrics/overlay-check.py) builds and runs a worker with
- * mutator's own internals: `ensure_crapper` (crapper_link.py); `CommandRunner` and
- * `test_plan` (runner.py); `create_workers`, `delete_tree`, `mapped_cwd` and
+ * mutator's own internals: `ensure_crapper` (crapper_link.py); `CommandResult`, `CommandRunner`,
+ * `display_command` and `test_plan` (runner.py); `create_workers`, `delete_tree`, `mapped_cwd` and
  * `new_run_dir` (workers.py). A test holds the mutator pin to this commit, so a pin
  * bump re-reads them all.
  */
@@ -278,7 +255,6 @@ export function mutatorCores(): number {
 }
 
 export interface FileCost {
-  executed: number;
   workers: number;
   rounds: number;
 }
@@ -288,23 +264,16 @@ export interface RunCost {
   files: Map<string, FileCost>;
   /** Files run one at a time, so the run's rounds are the files' sum. */
   rounds: number;
-  /** One per invocation that hands a file: one mutator call per group. */
-  baselines: number;
 }
 
-/** What one mutator run on `selected` costs, before coverage skips any line. */
-export function runCost(
-  scanned: Site[],
-  selected: Site[],
-  maxWorkers: number | null,
-  cores: number,
-): RunCost {
+/** What running `selected` costs, before coverage skips any line. */
+export function runCost(selected: Site[], maxWorkers: number | null, cores: number): RunCost {
   const files = new Map<string, FileCost>();
   let rounds = 0;
-  for (const [file, executed] of handOff(scanned, selected)) {
-    const cost = { executed, ...roundsPerFile(executed, maxWorkers, cores) };
+  for (const [file, sites] of sitesByFile(selected)) {
+    const cost = fileCost(sites.length, maxWorkers, cores);
     files.set(file, cost);
     rounds += cost.rounds;
   }
-  return { files, rounds, baselines: files.size > 0 ? 1 : 0 };
+  return { files, rounds };
 }

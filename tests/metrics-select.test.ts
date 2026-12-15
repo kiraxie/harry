@@ -17,8 +17,8 @@ import type { Site } from "../src/lib/metrics/mutator.ts";
 import { type Entry, type Walk, walkSites } from "../src/lib/metrics/select.ts";
 
 /** The test's own rejection record: the check's answer for a file it rejects. */
-interface Rejected {
-  rejected: string;
+interface Why {
+  why: string;
 }
 
 const root: Group = { dir: "", kind: "node", files: ["a.ts", "b.ts", "c.ts"] };
@@ -36,13 +36,13 @@ const at = (group: Group, file: string, line: number): Entry => ({
 
 const s = (file: string, line: number): Site => ({ file, line });
 
-const walk = (w: Partial<Walk<Rejected>>): Walk<Rejected> => ({
+const walk = (w: Partial<Walk<Why, string>>): Walk<Why, string> => ({
   sites: [],
   selected: [],
   unmeasured: [],
   notSelected: [],
   notMeasured: [],
-  checked: [],
+  passed: new Map(),
   ...w,
 });
 
@@ -54,7 +54,7 @@ interface Row {
   maxMutants: number | null;
   /** The files the check rejects, as `<group dir>|<group-relative file>`. */
   rejects: string[];
-  want: Map<Group, Walk<Rejected>>;
+  want: Map<Group, Walk<Why, string>>;
   /** Every check call, as [group dir, file]. */
   calls: [string, string][];
 }
@@ -73,8 +73,8 @@ const rows: Row[] = [
           sites: [s("a.ts", 1), s("a.ts", 2), s("b.ts", 1), s("b.ts", 2)],
           selected: [s("a.ts", 1), s("a.ts", 2)],
           unmeasured: [s("b.ts", 1), s("b.ts", 2)],
-          notMeasured: [{ rejected: "b.ts" }],
-          checked: ["a.ts", "b.ts"],
+          notMeasured: [{ why: "b.ts" }],
+          passed: new Map([["a.ts", "ran a.ts"]]),
         }),
       ],
     ]),
@@ -97,8 +97,8 @@ const rows: Row[] = [
           selected: [s("b.ts", 1)],
           unmeasured: [s("a.ts", 1), s("a.ts", 2)],
           notSelected: [s("b.ts", 2)],
-          notMeasured: [{ rejected: "a.ts" }],
-          checked: ["a.ts", "b.ts"],
+          notMeasured: [{ why: "a.ts" }],
+          passed: new Map([["b.ts", "ran b.ts"]]),
         }),
       ],
     ]),
@@ -120,7 +120,7 @@ const rows: Row[] = [
           sites: [s("a.ts", 1), s("a.ts", 1), s("a.ts", 2), s("b.ts", 1)],
           selected: [s("a.ts", 1), s("a.ts", 1)],
           notSelected: [s("a.ts", 2), s("b.ts", 1)],
-          checked: ["a.ts"],
+          passed: new Map([["a.ts", "ran a.ts"]]),
         }),
       ],
     ]),
@@ -139,7 +139,10 @@ const rows: Row[] = [
           sites: [s("a.ts", 1), s("b.ts", 1), s("c.ts", 1)],
           selected: [s("a.ts", 1), s("b.ts", 1)],
           notSelected: [s("c.ts", 1)],
-          checked: ["a.ts", "b.ts"],
+          passed: new Map([
+            ["a.ts", "ran a.ts"],
+            ["b.ts", "ran b.ts"],
+          ]),
         }),
       ],
     ]),
@@ -161,8 +164,8 @@ const rows: Row[] = [
           sites: [s("a.ts", 1), s("a.ts", 2), s("b.ts", 1)],
           selected: [s("a.ts", 1), s("a.ts", 2)],
           unmeasured: [s("b.ts", 1)],
-          notMeasured: [{ rejected: "b.ts" }],
-          checked: ["a.ts", "b.ts"],
+          notMeasured: [{ why: "b.ts" }],
+          passed: new Map([["a.ts", "ran a.ts"]]),
         }),
       ],
     ]),
@@ -191,8 +194,7 @@ const rows: Row[] = [
         walk({
           sites: [s("src/index.ts", 1), s("src/index.ts", 2)],
           unmeasured: [s("src/index.ts", 1), s("src/index.ts", 2)],
-          notMeasured: [{ rejected: "src/index.ts" }],
-          checked: ["src/index.ts"],
+          notMeasured: [{ why: "src/index.ts" }],
         }),
       ],
       [
@@ -201,7 +203,7 @@ const rows: Row[] = [
           sites: [s("src/index.ts", 1), s("src/index.ts", 1), s("src/index.ts", 2)],
           selected: [s("src/index.ts", 1), s("src/index.ts", 1)],
           notSelected: [s("src/index.ts", 2)],
-          checked: ["src/index.ts"],
+          passed: new Map([["src/index.ts", "ran src/index.ts"]]),
         }),
       ],
       [
@@ -225,7 +227,9 @@ for (const row of rows) {
     const rejects = new Set(row.rejects);
     const got = walkSites(row.groups, row.entries, row.maxMutants, (group, file) => {
       calls.push([group.dir, file]);
-      return rejects.has(`${group.dir}|${file}`) ? { rejected: file } : null;
+      return rejects.has(`${group.dir}|${file}`)
+        ? { rejected: { why: file } }
+        : { passed: `ran ${file}` };
     });
     assert.deepEqual(got, row.want);
     assert.deepEqual(calls, row.calls);

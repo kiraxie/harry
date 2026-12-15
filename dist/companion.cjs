@@ -1494,7 +1494,6 @@ ${unrestored.join("\n")}`;
 var import_node_fs15 = require("node:fs");
 var import_node_os7 = __toESM(require("node:os"), 1);
 var import_node_path16 = __toESM(require("node:path"), 1);
-var siteKey = (s) => `${s.file}:${s.line}`;
 function lineAt(dir, file, byte) {
   const buf = (0, import_node_fs15.readFileSync)(import_node_path16.default.join(dir, file));
   let line = 1;
@@ -1545,8 +1544,8 @@ ${tail}`);
   }
   return sites;
 }
-function scanSites(tool, dir, handed2, lines2) {
-  const files = handed2.filter((f) => !(0, import_node_fs15.lstatSync)(import_node_path16.default.join(dir, f)).isSymbolicLink());
+function scanSites(tool, dir, handed, lines2) {
+  const files = handed.filter((f) => !(0, import_node_fs15.lstatSync)(import_node_path16.default.join(dir, f)).isSymbolicLink());
   if (files.length === 0 || lines2.length === 0) return [];
   const run = runTool(tool, [
     "--root",
@@ -1601,51 +1600,47 @@ function scanChanged(tool, dir, changedByFile) {
   const files = [...changedByFile].filter(([, lines3]) => lines3.size > 0).map(([f]) => f);
   const on = (file) => changedByFile.get(file) ?? /* @__PURE__ */ new Set();
   const lines2 = [...new Set(files.flatMap((f) => [...on(f)]))].sort((a, b) => a - b);
-  const scanned = scanSites(tool, dir, files, lines2);
-  return { scanned, onChanged: scanned.filter((s) => on(s.file).has(s.line)) };
+  return scanSites(tool, dir, files, lines2).filter((s) => on(s.file).has(s.line));
 }
-function handed(selected) {
-  return {
-    files: [...new Set(selected.map((s) => s.file))].sort(byPath),
-    lines: [...new Set(selected.map((s) => s.line))].sort((a, b) => a - b)
-  };
-}
-function handOff(scanned, selected) {
-  const { files, lines: lines2 } = handed(selected);
-  const executed = new Map(files.map((f) => [f, 0]));
-  const onLine = new Set(lines2);
-  for (const s of scanned) {
-    const n = executed.get(s.file);
-    if (n !== void 0 && onLine.has(s.line)) executed.set(s.file, n + 1);
+function sitesByFile(sites) {
+  const out = /* @__PURE__ */ new Map();
+  for (const site of sites) {
+    const own = out.get(site.file);
+    if (own === void 0) out.set(site.file, [site]);
+    else own.push(site);
   }
-  return executed;
+  return out;
 }
-function runSelected(tool, dir, selected, coverage, opts) {
-  const { files, lines: lines2 } = handed(selected);
-  const all = files.length === 0 ? [] : runMutator(tool, dir, files, coverage, { ...opts, lines: lines2 });
-  const wanted = new Set(selected.map(siteKey));
-  return {
-    outcomes: all.filter((o) => wanted.has(siteKey(o))),
-    executedPerFile: new Map(files.map((f) => [f, all.filter((o) => o.file === f).length]))
-  };
+function runSelected(tool, dir, selected, coverage, testCommandOf, maxWorkers) {
+  return [...sitesByFile(selected)].map(([file, sites]) => {
+    const lines2 = [...new Set(sites.map((s) => s.line))].sort((a, b) => a - b);
+    const testCommand = testCommandOf(file);
+    const ran = { file, sites: sites.length };
+    try {
+      const opts = { testCommand, lines: lines2, maxWorkers };
+      return { ...ran, outcomes: runMutator(tool, dir, [file], coverage, opts) };
+    } catch (err) {
+      rethrowInterrupt(err);
+      return { ...ran, failed: err.message.trim() };
+    }
+  });
 }
-function roundsPerFile(executed, maxWorkers, cores) {
-  if (executed === 0) return { workers: 0, rounds: 0 };
-  const workers = Math.max(1, Math.min(executed, cores, maxWorkers ?? cores));
-  return { workers, rounds: Math.ceil(executed / workers) };
+function fileCost(sites, maxWorkers, cores) {
+  const workers = Math.max(1, Math.min(sites, cores, maxWorkers ?? cores));
+  return { workers, rounds: Math.ceil(sites / workers) };
 }
 function mutatorCores() {
   return import_node_os7.default.cpus().length;
 }
-function runCost(scanned, selected, maxWorkers, cores) {
+function runCost(selected, maxWorkers, cores) {
   const files = /* @__PURE__ */ new Map();
   let rounds = 0;
-  for (const [file, executed] of handOff(scanned, selected)) {
-    const cost = { executed, ...roundsPerFile(executed, maxWorkers, cores) };
+  for (const [file, sites] of sitesByFile(selected)) {
+    const cost = fileCost(sites.length, maxWorkers, cores);
     files.set(file, cost);
     rounds += cost.rounds;
   }
-  return { files, rounds, baselines: files.size > 0 ? 1 : 0 };
+  return { files, rounds };
 }
 
 // src/lib/metrics/overlay.ts
@@ -1659,23 +1654,21 @@ function pluginRoot() {
 }
 
 // src/lib/metrics/overlay.ts
-var OVERLAY_CHECK_RUNS = 2;
+var OVERLAY_CHECK_RUNS = 3;
 var OVERLAY_VERDICTS = { baseline: ["pass", "fail"], canary: ["pass", "fail"] };
 function checkFile(tool, dir, file, testCommand) {
   const script = import_node_path18.default.join(pluginRoot(), "src", "lib", "metrics", "overlay-check.py");
   const run = runToolPython(tool, [script, dir, file, testCommand ?? ""]);
-  const verdict = run.status === 0 ? parseVerdict(run.stdout) : null;
-  if (verdict === null) {
+  const answer = run.status === 0 ? parseAnswer(run.stdout, file) : null;
+  if (answer === null) {
     throw new Error(
       `overlay check of ${file} exited ${run.status} with no verdict
 ${failureTail(run)}`
     );
   }
-  if (verdict.baseline === "fail") return { file, kind: "baseline", tail: verdict.tail };
-  if (verdict.canary === "pass") return { file, kind: "unseen", tail: "" };
-  return null;
+  return answer;
 }
-function parseVerdict(stdout) {
+function parseAnswer(stdout, file) {
   const last = stdout.trim().split("\n").at(-1) ?? "";
   let parsed;
   try {
@@ -1687,7 +1680,18 @@ function parseVerdict(stdout) {
   if (v === null || typeof v !== "object" || !OVERLAY_VERDICTS.baseline.some((b) => b === v.baseline) || !OVERLAY_VERDICTS.canary.some((c) => c === v.canary) || typeof v.tail !== "string") {
     return null;
   }
-  return { baseline: v.baseline, canary: v.canary, tail: v.tail };
+  if (v.baseline === "fail") return { rejected: { file, kind: "baseline", tail: v.tail } };
+  if (v.canary === "pass") return { rejected: { file, kind: "unseen", tail: "" } };
+  const passed = parseTests(v.tests);
+  return passed === null ? null : { passed };
+}
+function parseTests(value) {
+  const t = value;
+  if (typeof t?.why === "string") return { kind: "whole", why: t.why };
+  if (typeof t?.command === "string" && Array.isArray(t.files)) {
+    return { kind: "covering", command: t.command, files: t.files.length };
+  }
+  return null;
 }
 
 // src/lib/metrics/select.ts
@@ -1702,31 +1706,32 @@ function inGroup(group, body) {
   }
 }
 function selectSites(tool, root, groups, changed, maxMutants, check) {
-  const scans = /* @__PURE__ */ new Map();
   const entries = groups.flatMap((group) => {
     const own = new Map(
       group.files.map((f) => [f, changed.get(repoPath(group, f)) ?? /* @__PURE__ */ new Set()])
     );
-    const { scanned, onChanged } = inGroup(
-      group,
-      () => scanChanged(tool, import_node_path19.default.join(root, group.dir), own)
-    );
-    scans.set(group, scanned);
-    return onChanged.map((site) => ({ group, at: repoPath(group, site.file), site }));
+    const sites = inGroup(group, () => scanChanged(tool, import_node_path19.default.join(root, group.dir), own));
+    return sites.map((site) => ({ group, at: repoPath(group, site.file), site }));
   });
   entries.sort((a, b) => byPath(a.at, b.at) || a.site.line - b.site.line);
   const named = (group, file) => inGroup(group, () => check(group, file));
-  const walked = walkSites(groups, entries, maxMutants, named);
-  return new Map([...scans].map(([g, scanned]) => [g, { scanned, ...walked.get(g) }]));
+  return walkSites(groups, entries, maxMutants, named);
 }
 function walkSites(groups, entries, maxMutants, check) {
   const out = new Map(
     groups.map((g) => [
       g,
-      { sites: [], selected: [], unmeasured: [], notSelected: [], notMeasured: [], checked: [] }
+      {
+        sites: [],
+        selected: [],
+        unmeasured: [],
+        notSelected: [],
+        notMeasured: [],
+        passed: /* @__PURE__ */ new Map()
+      }
     ])
   );
-  const verdicts = /* @__PURE__ */ new Map();
+  const rejected = /* @__PURE__ */ new Map();
   let lastAt = null;
   let lastLine = 0;
   let taken = 0;
@@ -1738,13 +1743,13 @@ function walkSites(groups, entries, maxMutants, check) {
       walk.notSelected.push(e.site);
       continue;
     }
-    if (!verdicts.has(e.at)) {
+    if (!rejected.has(e.at)) {
       const verdict = check(e.group, e.site.file);
-      verdicts.set(e.at, verdict);
-      walk.checked.push(e.site.file);
-      if (verdict !== null) walk.notMeasured.push(verdict);
+      rejected.set(e.at, "rejected" in verdict);
+      if ("rejected" in verdict) walk.notMeasured.push(verdict.rejected);
+      else walk.passed.set(e.site.file, verdict.passed);
     }
-    if (verdicts.get(e.at) !== null) {
+    if (rejected.get(e.at)) {
       walk.unmeasured.push(e.site);
       continue;
     }
@@ -1757,8 +1762,13 @@ function walkSites(groups, entries, maxMutants, check) {
 }
 
 // src/commands/metrics.ts
+var FACTS_LISTS = {
+  groupFailed: "failed:",
+  filesFailed: "Failed:",
+  notMeasured: "Not measured:"
+};
 function failed(err, tool) {
-  return `failed: ${err.message.trim()} (tool commit ${tool.commit})`;
+  return `${FACTS_LISTS.groupFailed} ${err.message.trim()} (tool commit ${tool.commit})`;
 }
 function attempt(tool, body) {
   try {
@@ -1882,8 +1892,8 @@ function loadTools() {
 function headOf(root) {
   return gitChecked(root, ["rev-parse", "HEAD"]).stdout.trim();
 }
-function survivorLines(group, outcomes, ran) {
-  if (!ran) return "No mutant ran.";
+function survivorLines(group, outcomes) {
+  if (outcomes.length === 0) return "No mutant ran.";
   const survivors = outcomes.filter((o) => o.survived);
   if (survivors.length === 0) return "No mutant survived.";
   return survivors.map((s) => renderSurvivor(s, `${repoPath(group, s.file)}:${s.line}`)).join("\n");
@@ -1906,7 +1916,7 @@ function auditMutator(root) {
         maxWorkers: null
       }
     );
-    return [coverageHeading(coverage), survivorLines(group, outcomes, outcomes.length > 0)];
+    return [coverageHeading(coverage), survivorLines(group, outcomes)];
   };
 }
 function changedLinesOf(root, base, groups) {
@@ -1931,11 +1941,16 @@ var NOT_MEASURED = {
   baseline: "not measured: tests fail in mutator's worker without a mutant",
   unseen: "not measured: no test sees this file in mutator's worker"
 };
-function notMeasuredLines(group, notMeasured) {
-  return notMeasured.flatMap((n) => [
-    `- ${repoPath(group, n.file)}: ${NOT_MEASURED[n.kind]}`,
-    ...n.tail === "" ? [] : n.tail.split("\n").map((l) => `    ${l}`)
-  ]);
+function fileLines(group, file, text) {
+  const [first, ...rest] = text.split("\n");
+  return [`- ${repoPath(group, file)}: ${first}`, ...rest.map((l) => `    ${l}`)];
+}
+function notMeasuredText(n) {
+  return n.tail === "" ? NOT_MEASURED[n.kind] : `${NOT_MEASURED[n.kind]}
+${n.tail}`;
+}
+function mutantTestsText(t) {
+  return t.kind === "covering" ? `${count(t.files, "covering test file")}, then the whole suite to confirm a survivor` : `the whole suite: ${t.why}`;
 }
 function unitMutator(root, groups, changed, opts) {
   const pm = packageManager(root);
@@ -1952,25 +1967,45 @@ function unitMutator(root, groups, changed, opts) {
     return (group, coverage) => {
       const sel = selection.get(group);
       const testCommand = testCommandOf(group);
-      const { outcomes, executedPerFile } = runSelected(
+      const runs = runSelected(
         tool,
         import_node_path20.default.join(root, group.dir),
         sel.selected,
         coverage.gap === null,
-        { testCommand, maxWorkers: opts.maxWorkers }
+        (file) => {
+          const t = sel.passed.get(file);
+          return t?.kind === "covering" ? t.command : testCommand;
+        },
+        opts.maxWorkers
       );
-      const uncovered = sel.selected.length - outcomes.length;
-      const executed = [...executedPerFile.values()].reduce((a, b) => a + b, 0);
-      const ranPerFile = [...executedPerFile].map(([f, n]) => `${repoPath(group, f)} ${n}`);
+      const outcomes = runs.flatMap((r) => "outcomes" in r ? r.outcomes : []);
+      const failures = runs.filter((r) => "failed" in r);
+      const failedSites = failures.reduce((n, r) => n + r.sites, 0);
+      const uncovered = sel.selected.length - outcomes.length - failedSites;
+      const ranTests = runs.flatMap((r) => {
+        const t = sel.passed.get(r.file);
+        return "outcomes" in r && r.outcomes.length > 0 && t !== void 0 ? fileLines(group, r.file, mutantTestsText(t)) : [];
+      });
       const facts = [
         `Test command: ${testCommand === null ? "mutator's default for the language" : `\`${testCommand}\``} \xB7 Coverage command: ${coverage.command === null ? "none" : `\`${coverage.command}\``}`,
-        `Sites on changed lines: ${sel.sites.length} \xB7 run: ${outcomes.length} \xB7 not run (uncovered): ${uncovered} \xB7 not measured: ${sel.unmeasured.length} \xB7 not selected (--max-mutants): ${sel.notSelected.length}`,
-        `Executed by mutator, off-line sites included: ${executed}${ranPerFile.length > 0 ? ` (${ranPerFile.join(", ")})` : ""}`,
+        `Sites on changed lines: ${sel.sites.length} \xB7 run: ${outcomes.length} \xB7 not run (uncovered): ${uncovered}${failedSites > 0 ? ` \xB7 failed: ${failedSites}` : ""} \xB7 not measured: ${sel.unmeasured.length} \xB7 not selected (--max-mutants): ${sel.notSelected.length}`,
         "",
-        survivorLines(group, outcomes, executed > 0)
+        survivorLines(group, outcomes)
       ];
+      if (ranTests.length > 0) facts.push("", "Tests per mutant:", ...ranTests);
+      if (failures.length > 0) {
+        facts.push(
+          "",
+          FACTS_LISTS.filesFailed,
+          ...failures.flatMap((f) => fileLines(group, f.file, f.failed))
+        );
+      }
       if (sel.notMeasured.length > 0) {
-        facts.push("", "Not measured:", ...notMeasuredLines(group, sel.notMeasured));
+        facts.push(
+          "",
+          FACTS_LISTS.notMeasured,
+          ...sel.notMeasured.flatMap((n) => fileLines(group, n.file, notMeasuredText(n)))
+        );
       }
       if (sel.notSelected.length > 0) {
         facts.push(
@@ -2020,7 +2055,7 @@ function runPlan(cwd, baseRef, opts) {
   const cores = mutatorCores();
   let estimate;
   const lines2 = [
-    `Mutation sites per group and file, before coverage (a run skips uncovered lines): on changed lines,${opts.maxMutants === null ? "" : " selected by the cap,"} and executed (one --lines set serves every handed file); each handed file adds ${count(OVERLAY_CHECK_RUNS, "check run")}, mutator's worker checked before mutator runs:`
+    `Mutation sites per group and file, before coverage (a run skips uncovered lines): on changed lines,${opts.maxMutants === null ? "" : " selected by the cap,"} and the workers and rounds they take; each handed file adds ${count(OVERLAY_CHECK_RUNS, "check run")} at most, mutator's worker checked before mutator runs:`
   ];
   if (isMissing(mutator)) {
     lines2.push(`- mutator ${mutator.missing}`);
@@ -2035,35 +2070,37 @@ function runPlan(cwd, baseRef, opts) {
     let checkRuns = 0;
     const changed = changedLinesOf(root, base, groups);
     const cap = opts.maxMutants;
-    const selection = selectSites(mutator, root, groups, changed, cap, () => null);
+    const selection = selectSites(mutator, root, groups, changed, cap, () => ({ passed: null }));
     const picked = (n, groupLine) => cap === null ? "" : ` ${n} selected${groupLine ? ` (--max-mutants ${cap})` : ""},`;
     for (const group of groups) {
       const sel = selection.get(group);
-      const cost = runCost(sel.scanned, sel.selected, opts.maxWorkers, cores);
-      const none = { executed: 0, workers: 0, rounds: 0 };
+      const cost = runCost(sel.selected, opts.maxWorkers, cores);
+      const none = { workers: 0, rounds: 0 };
       const files = [...new Set(sel.sites.map((s) => s.file))].map((file) => ({
         file,
         ...cost.files.get(file) ?? none
       }));
-      const total = files.reduce((a, f) => a + f.executed, 0);
       if (!("skip" in coveragePlan(root, group, opts.coverageCommand))) coverageRuns++;
-      baselines += cost.baselines;
+      baselines += cost.files.size;
       allRounds += cost.rounds;
-      const groupChecks = sel.checked.length * OVERLAY_CHECK_RUNS;
+      const groupChecks = sel.passed.size * OVERLAY_CHECK_RUNS;
       checkRuns += groupChecks;
       lines2.push(
-        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${total} executed, ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}`
+        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}`
       );
       for (const f of files) {
         const own = sel.sites.filter((s) => s.file === f.file).length;
         const chosen = sel.selected.filter((s) => s.file === f.file).length;
         lines2.push(
-          `  - ${repoPath(group, f.file)}: ${own} on changed lines,${picked(chosen, false)} ${f.executed} executed, ${count(f.workers, "worker")}, ${count(f.rounds, "round")}, ${count(sel.checked.includes(f.file) ? OVERLAY_CHECK_RUNS : 0, "check run")}`
+          `  - ${repoPath(group, f.file)}: ${own} on changed lines,${picked(chosen, false)} ${count(f.workers, "worker")}, ${count(f.rounds, "round")}, ${count(sel.passed.has(f.file) ? OVERLAY_CHECK_RUNS : 0, "check run")}`
         );
       }
     }
     const rejected = cap === null ? "a file it rejects runs none of its mutants" : `each file it rejects adds ${count(OVERLAY_CHECK_RUNS, "check run")} and moves its share of the cap to later files`;
-    lines2.push(`The estimate assumes every checked file passes the overlay check; ${rejected}.`);
+    lines2.push(
+      `The estimate assumes every checked file passes the overlay check; ${rejected}.`,
+      "A round is one test-command run when a file's mutants run the whole suite. When its covering tests run first, a mutant they kill costs less, and a survivor and the file's baseline up to two."
+    );
     estimate = `${count(coverageRuns, "coverage run")} + ${count(baselines, "baseline")} + ${count(allRounds + checkRuns, "test-command round")} (${allRounds} for mutants, ${checkRuns} for overlay checks)`;
   }
   const [one, five] = import_node_os8.default.loadavg();
@@ -2350,11 +2387,11 @@ function buildReviewPrompt(input) {
   const sections = [mode.target(input.target), ...mode.files.map(embed)];
   if ("handed" in input && "heading" in mode) {
     if (mode.modeSection) sections.push(mode.modeSection);
-    const handed2 = input.handed.trim();
-    if (!handed2) throw new Error(`A ${input.standard} prompt requires its handed text.`);
+    const handed = input.handed.trim();
+    if (!handed) throw new Error(`A ${input.standard} prompt requires its handed text.`);
     sections.push(`# ${mode.heading}
 
-${handed2}`);
+${handed}`);
   }
   const spec = input.standard === "review" ? input.spec?.trim() : void 0;
   if (spec) sections.push(`# ${SPEC_HEADING}
@@ -2709,17 +2746,24 @@ function printUsage() {
       "  mutator runs only the mutation sites on lines <base>...HEAD added or modified.",
       "  Each file is first checked in a worker mutator builds: a file whose tests fail",
       "  there without a mutant, or that no test sees there, is listed as not measured",
-      "  and never handed to mutator.",
-      "  --plan                  Print per group and file the sites on changed lines, the",
-      "                          sites mutator executes and its workers and rounds (honouring",
+      "  and never handed to mutator. The test files that fail once the file is broken are",
+      "  the ones that cover it: when the command with them appended passes, runs fewer tests",
+      "  than the whole suite and takes at most half its time, each mutant runs them first and",
+      "  the whole suite only when they leave it alive. Otherwise its mutants run the whole",
+      "  suite; the facts file says which, per file. Failing files and test counts are read",
+      "  from node --test, vitest and pytest output.",
+      "  --plan                  Print per group and file the sites on changed lines,",
+      "                          mutator's workers and rounds for them (honouring",
       "                          --max-workers) and the check's runs, the cores and the load",
       "                          averages, then an Estimate: line of coverage runs, baselines",
-      "                          and test-command rounds (a check run counts as one round),",
-      "                          assuming every checked file passes the check;",
-      "                          with --max-mutants, the sites the cap selects and",
-      "                          what mutator executes for them; run no test, write nothing",
+      "                          (one per file) and test-command rounds (a check run counts",
+      "                          as one round), assuming every checked file passes the check;",
+      "                          with --max-mutants, for the sites the cap selects;",
+      "                          run no test, write nothing",
       "  --only <dir>            Only the groups at this repo-relative dir ('.' is the root)",
-      "  --test-command <cmd>    The command mutator runs for its baseline and every mutant",
+      "  --test-command <cmd>    The shell command mutator runs for its baseline, in the group",
+      "                          dir, and for every mutant, in a linked copy of it;",
+      "                          test file paths are appended to it to run those files alone",
       "  --coverage-command <cmd> Replaces the coverage run: a shell command run in the group",
       "                          dir that leaves lcov.info under target/coverage/ or coverage/",
       "                          (both command flags need a single group dir; use --only)",

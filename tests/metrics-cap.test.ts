@@ -138,7 +138,7 @@ test("with every left-out site in a rejected file, no Not selected list is print
   assert.doesNotMatch(mutator, /Not selected/, mutator);
 });
 
-test("a section where only an off-line site ran never says no mutant ran", () => {
+test("a section whose only site on a changed line is uncovered says no mutant ran", () => {
   const repo = makeRepo(
     {
       "package.json": PKG,
@@ -156,14 +156,9 @@ test("a section where only an off-line site ran never says no mutant ran", () =>
 
   assert.equal(run.status, 0, run.stderr);
   const mutator = toolSection(run.facts, "mutator");
-  assert.match(
-    mutator,
-    /^Executed by mutator, off-line sites included: 1 \(src\/a\.ts 0, src\/b\.ts 1\)$/m,
-    mutator,
-  );
   assert.match(mutator, /run: 0 · not run \(uncovered\): 2 · /, mutator);
-  assert.match(mutator, /^No mutant survived\.$/m, mutator);
-  assert.doesNotMatch(mutator, /No mutant ran/, mutator);
+  assert.match(mutator, /^No mutant ran\.$/m, mutator);
+  assert.doesNotMatch(mutator, /No mutant survived/, mutator);
 });
 
 /**
@@ -306,7 +301,7 @@ test("within a group, the cap and --plan's listing take paths in code-unit order
   assert.equal(plan.status, 0, plan.stderr);
   assert.match(
     plan.stdout,
-    /: on changed lines, selected by the cap, and executed .*\n.*\n {2}- src\/Button\.ts: 1 on changed lines, 1 selected, 1 executed, 1 worker, 1 round, 2 check runs\n {2}- src\/api\.ts: 1 on changed lines, 0 selected, 0 executed, 0 workers, 0 rounds, 0 check runs$/m,
+    /: on changed lines, selected by the cap, and the workers .*\n.*\n {2}- src\/Button\.ts: 1 on changed lines, 1 selected, 1 worker, 1 round, 3 check runs\n {2}- src\/api\.ts: 1 on changed lines, 0 selected, 0 workers, 0 rounds, 0 check runs$/m,
     plan.stdout,
   );
 });
@@ -395,11 +390,11 @@ test("the cap and --plan take files by repo path across groups, whatever order t
   assert.equal(plan.status, 0, plan.stderr);
   assert.match(
     plan.stdout,
-    /^ {2}- src\/b\.py: 1 on changed lines, 1 selected, 1 executed, 1 worker, 1 round, 2 check runs$/m,
+    /^ {2}- src\/b\.py: 1 on changed lines, 1 selected, 1 worker, 1 round, 3 check runs$/m,
   );
   assert.match(
     plan.stdout,
-    /^ {2}- src\/c\.ts: 1 on changed lines, 0 selected, 0 executed, 0 workers, 0 rounds, 0 check runs$/m,
+    /^ {2}- src\/c\.ts: 1 on changed lines, 0 selected, 0 workers, 0 rounds, 0 check runs$/m,
   );
 
   const run = runMetrics(repo, home, {

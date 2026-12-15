@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -178,11 +186,12 @@ for (const row of CANARY_ROWS) {
 }
 
 /** Runs `code` in mutator's venv python with the helper's globals loaded as `m` (runpy, so main() does not run). */
-function withHelper(code: string, args: string[]) {
+function withHelper(code: string, args: string[], input = "") {
   const prelude = "import json, runpy, sys\nm = runpy.run_path(sys.argv[1])\n";
   return spawnSync(REAL_MUTATOR_PYTHON, ["-c", prelude + code, OVERLAY_SCRIPT, ...args], {
     cwd: os.tmpdir(),
     encoding: "utf8",
+    input,
   });
 }
 
@@ -216,6 +225,361 @@ test("every language the installed crapper names has a canary row or is a named 
   const sets = JSON.parse(res.stdout) as { syntax: string[]; known: string[]; crapper: string[] };
   assert.deepEqual(sets.syntax, ["java", "rust"]);
   assert.deepEqual(sets.known, sets.crapper);
+});
+
+function failingFiles(output: string, where: string, root = where): string[] {
+  const res = withHelper(
+    'print(json.dumps(m["failing_test_files"](sys.stdin.read(), m["Path"](sys.argv[2]), m["Path"](sys.argv[3]))))\n',
+    [where, root],
+    output,
+  );
+  assert.equal(res.status, 0, res.stderr);
+  return JSON.parse(res.stdout);
+}
+
+const RUNNER_OUTPUT: { runner: string; output: string; files: string[] }[] = [
+  {
+    runner: "vitest 5.0.1",
+    output: `
+ ❯ tests/load.test.ts (0 test)
+ ❯ tests/spawn.test.ts (1 test | 1 failed) 131ms
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/load.test.ts [ tests/load.test.ts ]
+Error: canary
+ ❯ src/a.ts:2:7
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/spawn.test.ts > cli > spawns a
+AssertionError: expected 1 to be +0 // Object.is equality
+
+ ❯ tests/spawn.test.ts:2:97
+
+ Test Files  2 failed | 1 passed (3)
+`,
+    files: ["tests/load.test.ts", "tests/spawn.test.ts"],
+  },
+  {
+    runner: "vitest 5.0.1 with a named project",
+    output: ` FAIL  |unit| tests/load.test.ts [ tests/load.test.ts ]
+ FAIL  |unit| tests/spawn.test.ts > cli > spawns a
+`,
+    files: ["tests/load.test.ts", "tests/spawn.test.ts"],
+  },
+  {
+    runner: "pytest 9.2.0",
+    output: `tests/test_spawn.py:2: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_spawn.py::test_s - AssertionError: assert 1 == 0
+ERROR tests/test_load.py - RuntimeError: canary
+1 failed, 1 passed, 1 error in 0.22s
+`,
+    files: ["tests/test_load.py", "tests/test_spawn.py"],
+  },
+  {
+    runner: "pytest 9.2.0 under xdist in colour",
+    output: `\x1b[36m\x1b[1m=========================== short test summary info ============================\x1b[0m
+\x1b[31mFAILED\x1b[0m tests/test_spawn.py::\x1b[1mtest_s\x1b[0m - AssertionError: assert 1 == 0
+\x1b[31mERROR\x1b[0m tests/test_load.py - RuntimeError: canary
+\x1b[31mERROR\x1b[0m tests/test_load.py - RuntimeError: canary
+`,
+    files: ["tests/test_load.py", "tests/test_spawn.py"],
+  },
+];
+
+for (const { runner, output, files } of RUNNER_OUTPUT) {
+  test(`the failing test files are read from ${runner} output, each once and none that passed`, {
+    skip: NO_REAL_MUTATOR,
+  }, () => {
+    const where = tempDir("harry-failing-");
+    for (const rel of [...files, "tests/other.test.ts", "src/a.ts"]) write(where, rel, "");
+
+    assert.deepEqual(failingFiles(output, where), files);
+  });
+}
+
+for (const reporter of ["spec", "tap"]) {
+  test(`the failing test files are read from node --test's ${reporter} output, each once and none that passed`, {
+    skip: NO_REAL_MUTATOR,
+  }, () => {
+    const where = tempDir("harry-failing-node-");
+    write(where, "t/load.test.mjs", 'throw new Error("canary");\n');
+    write(
+      where,
+      "t/two.test.mjs",
+      'import test from "node:test";\ntest("x", () => { throw new Error("x"); });\ntest("y", () => { throw new Error("y"); });\n',
+    );
+    write(where, "t/passes.test.mjs", 'import test from "node:test";\ntest("z", () => {});\n');
+    const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+    const res = spawnSync(
+      process.execPath,
+      [
+        "--test",
+        `--test-reporter=${reporter}`,
+        "t/load.test.mjs",
+        "t/two.test.mjs",
+        "t/passes.test.mjs",
+      ],
+      { cwd: where, encoding: "utf8", env },
+    );
+    assert.equal(res.status, 1, res.stdout);
+
+    assert.deepEqual(failingFiles(res.stdout, where), ["t/load.test.mjs", "t/two.test.mjs"]);
+    assert.equal(testsRun(res.stdout), 4);
+  });
+}
+
+function testsRun(output: string): number | null {
+  const res = withHelper('print(json.dumps(m["tests_run"](sys.stdin.read())))\n', [], output);
+  assert.equal(res.status, 0, res.stderr);
+  return JSON.parse(res.stdout);
+}
+
+const TOTALS: { name: string; output: string; total: number | null }[] = [
+  {
+    name: "vitest",
+    output:
+      " Test Files  1 passed | 1 skipped (2)\n      Tests  5 passed | 1 skipped | 1 todo (7)\n   Start at  10:00:00\n",
+    total: 7,
+  },
+  {
+    name: "coloured vitest",
+    output:
+      "\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m5 passed\x1b[39m\x1b[22m\x1b[90m (5)\x1b[39m\n",
+    total: 5,
+  },
+  {
+    name: "pytest",
+    output:
+      "======== 6 passed, 1 skipped, 2 deselected, 1 xfailed, 1 xpassed, 3 warnings in 0.12s ========\n",
+    total: 9,
+  },
+  { name: "pytest -q", output: "..F\n1 failed, 2 passed, 1 error in 0.22s\n", total: 4 },
+  {
+    name: "coloured pytest",
+    output:
+      "\x1b[32m===== \x1b[32m\x1b[1m9 passed\x1b[0m\x1b[32m in 0.31s\x1b[0m\x1b[32m =====\x1b[0m\n",
+    total: 9,
+  },
+  { name: "pytest past a minute", output: "2 passed in 61.16s (0:01:01)\n", total: 2 },
+  { name: "pytest with subtests", output: "2 passed, 3 subtests passed in 0.02s\n", total: 2 },
+  {
+    name: "two runners in one command",
+    output: "# tests 9\n# pass 9\n2 passed in 0.02s\n",
+    total: 11,
+  },
+  { name: "a runner that prints no total", output: "ok\n5 passed\n", total: null },
+];
+
+for (const { name, output, total } of TOTALS) {
+  test(`the tests run are counted from ${name}`, { skip: NO_REAL_MUTATOR }, () => {
+    assert.equal(testsRun(output), total);
+  });
+}
+
+test("a named file that is missing, outside the dir or read as an option is never listed", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const where = tempDir("harry-failing-none-");
+  write(where, "in/kept.py", "");
+  write(where, "outside.py", "");
+  write(where, "in/--option.py", "");
+
+  const files = failingFiles(
+    [
+      "ERROR gone.py - x",
+      "ERROR ../outside.py - x",
+      "ERROR --option.py - x",
+      "ERROR kept.py - x",
+    ].join("\n"),
+    path.join(where, "in"),
+  );
+
+  assert.deepEqual(files, ["kept.py"]);
+});
+
+test("a file named by its path in the checkout, the worker's symlink resolved, is listed by its path in the worker", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const root = tempDir("harry-failing-root-");
+  const worker = path.join(root, "target/mutation-workers/run-1/worker-0");
+  write(root, "t/a.test.mjs", "");
+  write(worker, "t/a.test.mjs", "");
+
+  const output = `    location: '${path.join(root, "t/a.test.mjs")}:1:1'\n`;
+
+  assert.deepEqual(failingFiles(output, worker, root), ["t/a.test.mjs"]);
+});
+
+function coveringTests(script: string, files: Record<string, string> = {}) {
+  const root = tempDir("harry-covering-");
+  write(root, "package.json", "{}\n");
+  write(root, "src/a.mjs", "export const a = 1;\n");
+  write(root, "t/has space.test.py", "");
+  write(root, "run.sh", script);
+  for (const [rel, text] of Object.entries(files)) write(root, rel, text);
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const res = spawnSync(REAL_MUTATOR_PYTHON, [OVERLAY_SCRIPT, root, "src/a.mjs", "sh run.sh"], {
+    cwd: os.tmpdir(),
+    encoding: "utf8",
+    env,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(runDirs(root), []);
+  const answer = JSON.parse(res.stdout);
+  assert.deepEqual([answer.baseline, answer.canary], ["pass", "fail"], answer.tail);
+  return answer.tests;
+}
+
+const NAMES_ONE =
+  'grep -q canary src/a.mjs && { echo "FAILED t/has space.test.py::x - y"; exit 1; }';
+
+const timed = (trial: number) =>
+  `${NAMES_ONE}\nif [ $# -eq 0 ]; then sleep 1; echo "# tests 9"; else sleep ${trial}; echo "# tests 1"; fi\n`;
+
+test("a list that passes on its own, runs fewer tests and takes at most half the time comes first, the whole suite confirming", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const tests = coveringTests(timed(0));
+
+  assert.deepEqual(tests, {
+    files: ["t/has space.test.py"],
+    command: "(sh run.sh 't/has space.test.py') && (sh run.sh)",
+  });
+});
+
+const WHOLE_SUITE: {
+  name: string;
+  script: string;
+  files?: Record<string, string>;
+  why: RegExp;
+}[] = [
+  {
+    name: "a failing run that names no test file",
+    script: "grep -q canary src/a.mjs && exit 1\nexit 0\n",
+    why: /^the failing run named no test file$/,
+  },
+  {
+    name: "a list that fails without a mutant",
+    script: `${NAMES_ONE}\n[ $# -eq 0 ] || echo "no such test"\nexit $#\n`,
+    why: /^the test command fails with its 1 covering test file appended:\nno such test$/,
+  },
+  {
+    name: "a list that takes more than half the whole suite's time",
+    script: timed(0.8),
+    why: /^its 1 covering test file takes more than half the whole suite's time \(\d+\.\d s against \d+\.\d s\)$/,
+  },
+  {
+    name: "a command that runs its own glob whatever files are appended",
+    script: 'exec node --test t/*.test.mjs "$@"\n',
+    files: {
+      "t/a.test.mjs":
+        'import test from "node:test";\nimport "../src/a.mjs";\ntest("a", () => {});\n',
+      "t/b.test.mjs": 'import test from "node:test";\ntest("b", () => {});\n',
+    },
+    why: /^the test command ran 2 tests with its 1 covering test file appended, against 2 for the whole suite$/,
+  },
+  {
+    name: "a command that runs no test with the files appended",
+    script: `${NAMES_ONE}\n[ $# -eq 0 ] && { sleep 1; echo "# tests 9"; } || echo "# tests 0"\n`,
+    why: /^the test command ran 0 tests with its 1 covering test file appended, against 9 for the whole suite$/,
+  },
+  {
+    name: "a command that prints a test count only with files appended",
+    script: `${NAMES_ONE}\n[ $# -eq 0 ] && sleep 1 || echo "# tests 1"\n`,
+    why: /^the test command's output gives no test count$/,
+  },
+  {
+    name: "a command that prints a test count only for the whole suite",
+    script: `${NAMES_ONE}\n[ $# -eq 0 ] && { sleep 1; echo "# tests 9"; }\nexit 0\n`,
+    why: /^the test command's output gives no test count$/,
+  },
+  {
+    name: "a command that prints no test count",
+    script: `${NAMES_ONE}\n[ $# -eq 0 ] && sleep 1\nexit 0\n`,
+    why: /^the test command's output gives no test count$/,
+  },
+];
+
+for (const { name, script, files, why } of WHOLE_SUITE) {
+  test(`${name} leaves the whole suite, saying why`, { skip: NO_REAL_MUTATOR }, () => {
+    const tests = coveringTests(script, files);
+
+    assert.deepEqual(Object.keys(tests), ["why"]);
+    assert.match(tests.why, why);
+  });
+}
+
+/**
+ * `sum` is loaded by a.test.mjs; `above` is only read as text, by b.test.mjs, which no
+ * load-time break fails. Each test file logs the source it ran on, so the log says which
+ * test files every mutant reached.
+ */
+test("with the real mutator a killed mutant runs only the covering tests, and one only another test kills is no survivor", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const log = path.join(tempDir("harry-covering-log-"), "runs.jsonl");
+  const logs = (name: string) =>
+    `import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+const source = fs.readFileSync("src/x.mjs", "utf8");
+fs.appendFileSync(process.env.RUN_LOG, JSON.stringify({ name: "${name}", source }) + "\\n");
+`;
+  const source =
+    "export const sum = (a, b) => a + b;\nexport const above = (a, b) => a > b;\nexport const loose = (a, b) => a - b;\n";
+  const repo = makeRepo(
+    {
+      "package.json": "{}\n",
+      ".gitignore": "target/\n.metrics/\n",
+      "t.sh":
+        'touch "$RUN_LOG.start"\n[ $# -eq 0 ] && set -- t/a.test.mjs t/b.test.mjs\nexec node --test "$@"\n',
+      "t/a.test.mjs": `${logs("a")}const { sum } = await import("../src/x.mjs");
+test("sum", () => assert.equal(sum(1, 2), 3));
+`,
+      "t/b.test.mjs": `${logs("b")}test("above", async () => {
+  const startup = Date.now() - fs.statSync(process.env.RUN_LOG + ".start").mtimeMs;
+  await new Promise((r) => setTimeout(r, Math.max(1500, 4 * startup)));
+  assert.match(source, /a > b/);
+});
+`,
+    },
+    { "src/x.mjs": source },
+  );
+  const home = tempDir("harry-metrics-home-");
+  const tools = path.join(home, ".claude/harry/tools");
+  mkdirSync(tools, { recursive: true });
+  symlinkSync(path.resolve(REAL_MUTATOR_PYTHON, "../../.."), path.join(tools, "mutator"));
+
+  const run = runMetrics(repo, home, {
+    extra: ["--test-command", "sh t.sh", "--max-workers", "1"],
+    env: { RUN_LOG: log, NODE_TEST_CONTEXT: undefined },
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  const facts = toolSection(run.facts, "mutator");
+  const ranOn = new Map<string, string[]>();
+  for (const line of readFileSync(log, "utf8").trim().split("\n")) {
+    const { name, source: ran } = JSON.parse(line);
+    if (ran === source || ran.includes("harry-overlay-canary")) continue;
+    ranOn.set(ran, [...(ranOn.get(ran) ?? []), name]);
+  }
+  const reached = (line: string) =>
+    [...ranOn].filter(([ran]) => !ran.includes(line)).map(([, names]) => names.sort().join(""));
+  const [sumRuns, aboveRuns, looseRuns] = source.trim().split("\n").map(reached);
+  assert.ok(sumRuns.length > 0 && aboveRuns.length > 0 && looseRuns.length > 0, facts);
+  assert.deepEqual([...new Set(sumRuns)], ["a"], facts);
+  assert.deepEqual([...new Set(aboveRuns)], ["aab"], facts);
+  assert.deepEqual([...new Set(looseRuns)], ["aab"], facts);
+  assert.doesNotMatch(facts, /- src\/x\.mjs:[12] /, facts);
+  assert.match(facts, /- src\/x\.mjs:3 /, facts);
+  assert.match(
+    facts,
+    /^- src\/x\.mjs: 1 covering test file, then the whole suite to confirm a survivor$/m,
+    facts,
+  );
 });
 
 test("a run with the real overlay check leaves git status and target/ as they were", {
@@ -292,7 +656,7 @@ for (const form of GROUP_ON_PYTHONPATH) {
     assert.equal(res.status, 0, res.stderr);
     assert.equal(
       lastLine(res.stdout),
-      "Estimate: 0 coverage runs + 1 baseline + 3 test-command rounds (1 for mutants, 2 for overlay checks)",
+      "Estimate: 0 coverage runs + 1 baseline + 4 test-command rounds (1 for mutants, 3 for overlay checks)",
       res.stdout,
     );
     assert.equal(

@@ -6,7 +6,8 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -427,31 +428,61 @@ const EXCLUDED: { file: string; why: string }[] = [
   { file: "tests/version-sync.test.ts", why: "reads dist/companion.cjs; a worker has no dist/" },
 ];
 
-test("test:mutation runs every test file but the ones a worker cannot run", () => {
-  const pkg = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  const script: string = pkg.scripts["test:mutation"] ?? "";
-  // The literal tests/ prefix matters: in a worker whose tests dir is a symlink, node's
-  // default discovery finds no file.
-  const m = script.match(
-    /^PATH="\$\(node \.claude\/scripts\/test-path\.mts\)" node --import \.\/tests\/isolate-process\.ts --preserve-symlinks-main --test '(tests\/!\(([^()']+)\)\.test\.ts)'$/,
-  );
-  assert.ok(m, `test:mutation is not the expected glob: ${script}`);
-  const [, pattern, alternation] = m;
-  const all = testFiles.filter((rel) => rel.endsWith(".test.ts"));
-  for (const { file, why } of EXCLUDED) {
-    assert.ok(all.includes(file), `${file} is excluded but no longer exists`);
-    assert.ok(why.trim().length > 0, `${file} is excluded with no reason`);
+/**
+ * The node arguments test:mutation ends in under `shell`, with `files` appended as pnpm
+ * appends them: a stub node answers the script's PATH lookup with its own PATH.
+ */
+function mutationArgs(shell: string, files: string[]): string[] {
+  const bin = mkdtempSync(path.join(os.tmpdir(), "harry-mutation-bin-"));
+  try {
+    writeFileSync(
+      path.join(bin, "node"),
+      '#!/bin/sh\ncase "$1" in *test-path.mts) printf %s "$PATH" ;; *) printf "%s\\n" "$@" ;; esac\n',
+      { mode: 0o755 },
+    );
+    const pkg = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+    const command = [pkg.scripts["test:mutation"], ...files.map((f) => `'${f}'`)].join(" ");
+    const out = execFileSync(shell, ["-c", command], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` },
+    });
+    return out.trimEnd().split("\n");
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
   }
-  const excluded = EXCLUDED.map((e) => e.file).sort();
-  assert.deepEqual(
-    alternation
-      .split("|")
-      .map((name) => `tests/${name}.test.ts`)
-      .sort(),
-    excluded,
-  );
-  assert.deepEqual(
-    globSync(pattern, { cwd: repoRoot }).sort(),
-    all.filter((rel) => !excluded.includes(rel)),
-  );
-});
+}
+
+const FLAGS = ["--import", "./tests/isolate-process.ts", "--preserve-symlinks-main", "--test"];
+
+// pnpm runs a script with /bin/sh, which is dash on CI's Linux and bash on macOS.
+for (const shell of ["/bin/sh", "/bin/dash"]) {
+  const skip = existsSync(shell) ? false : `no ${shell}`;
+
+  test(`under ${shell}, test:mutation runs every test file but the ones a worker cannot run`, {
+    skip,
+  }, () => {
+    const args = mutationArgs(shell, []);
+
+    assert.deepEqual(args.slice(0, -1), FLAGS);
+    const pattern = args.at(-1) as string;
+    // In a worker whose tests dir is a symlink, node's default discovery finds no file.
+    assert.ok(pattern.startsWith("tests/"), pattern);
+    const all = testFiles.filter((rel) => rel.endsWith(".test.ts"));
+    for (const { file, why } of EXCLUDED) {
+      assert.ok(all.includes(file), `${file} is excluded but no longer exists`);
+      assert.ok(why.trim().length > 0, `${file} is excluded with no reason`);
+    }
+    const excluded = EXCLUDED.map((e) => e.file);
+    assert.deepEqual(
+      globSync(pattern, { cwd: repoRoot }).sort(),
+      all.filter((rel) => !excluded.includes(rel)),
+    );
+  });
+
+  test(`under ${shell}, test:mutation with files runs those files only`, { skip }, () => {
+    const files = ["tests/metrics-plan.test.ts", "tests/a b.test.ts"];
+
+    assert.deepEqual(mutationArgs(shell, files), [...FLAGS, ...files]);
+  });
+}

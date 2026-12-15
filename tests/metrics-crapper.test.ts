@@ -536,7 +536,7 @@ test("a tracked symlink is not handed to mutator's scan", () => {
   for (const scan of scans) assert.ok(!scan.args.includes("src/link.ts"), scan.args.join(" "));
   assert.match(
     plan.stdout,
-    /^ {2}- src\/a\.ts: 1 on changed lines, 1 executed, 1 worker, 1 round, 2 check runs$/m,
+    /^ {2}- src\/a\.ts: 1 on changed lines, 1 worker, 1 round, 3 check runs$/m,
     plan.stdout,
   );
 });

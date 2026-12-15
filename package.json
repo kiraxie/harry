@@ -14,7 +14,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "PATH=\"$(node .claude/scripts/test-path.mts)\" node --import ./tests/isolate-process.ts --test",
-    "test:mutation": "PATH=\"$(node .claude/scripts/test-path.mts)\" node --import ./tests/isolate-process.ts --preserve-symlinks-main --test 'tests/!(build|prose-refs|version-sync).test.ts'",
+    "test:mutation": "f() { PATH=\"$(node .claude/scripts/test-path.mts)\" node --import ./tests/isolate-process.ts --preserve-symlinks-main --test \"${@:-tests/!(build|prose-refs|version-sync).test.ts}\"; }; f",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",

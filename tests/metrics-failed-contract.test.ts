@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { exitLine } from "../src/commands/metrics.ts";
+import { exitLine, FACTS_LISTS } from "../src/commands/metrics.ts";
 import { readProse } from "./citations.ts";
 import { section } from "./section.ts";
 
@@ -43,6 +43,32 @@ test("each metrics failed line step 2 writes is one Resuming reads", () => {
     const markers = read_.filter((marker) => form.includes(marker));
     assert.equal(markers.length, 1, `step 2 writes \`${form}\`, which Resuming does not read once`);
   }
+});
+
+test("each facts-file list the metrics at line and the rubric's hits name is one metrics writes", () => {
+  const rubricPath = path.join("references", "review-rubric.md");
+  const bullet = section(
+    read(rubricPath),
+    rubricPath,
+    "- **Metrics facts are answered line by line.**",
+    "- **A review beside a metrics run reads only.**",
+  );
+  const record = read(EXECUTING)
+    .split("\n")
+    .find((line) => line.includes("Once a run has ended with exit 0"));
+  assert.ok(record, "step 2 has no metrics at sentence");
+  const named = (rel: string, text: string): string[] =>
+    readProse(rel, text)
+      .flatMap((block) => block.code.map((span) => span.value))
+      .filter((value) => /^[A-Za-z][A-Za-z ]*:$/.test(value));
+  const lists = new Set([...named(EXECUTING, record), ...named(rubricPath, bullet)]);
+  assert.ok(lists.has(FACTS_LISTS.notMeasured), "neither text names the not-measured list");
+  const written: string[] = Object.values(FACTS_LISTS);
+  for (const list of lists)
+    assert.ok(
+      written.includes(list),
+      `\`${list}\` is named in the prose but metrics writes no such list`,
+    );
 });
 
 const RESUMING = (): string => section(read(EXECUTING), EXECUTING, "**Resuming**", "## Steps");
