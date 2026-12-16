@@ -317,8 +317,8 @@ for (const f of files) {
 process.stdout.write(JSON.stringify(spans));
 `;
 
-export function installCrapper(home: string): string {
-  return installStub(home, "crapper", CRAPPER_FROM_MARKERS, {
+export function installCrapper(home: string, before = ""): string {
+  return installStub(home, "crapper", `${before}\n${CRAPPER_FROM_MARKERS}`, {
     ".venv/bin/python": SPANS_FROM_MARKERS,
   });
 }

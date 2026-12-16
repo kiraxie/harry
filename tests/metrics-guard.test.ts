@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -8,6 +15,7 @@ import {
   DRYER_ALL_PAIRS,
   FAKE_VENV_PYTHON,
   fakeBin,
+  git,
   installCrapper,
   installStub,
   lastLine,
@@ -123,6 +131,30 @@ test("a tool failure, a bad exit or an unparsable snapshot, is recorded with its
   assert.match(toolSection(run.facts, "mutator"), /src\/m\.ts:1 `>` → `>=`/);
 });
 
+const TOOL_SETS: [string, (home: string) => void][] = [
+  ["no tool", () => {}],
+  ["only crapper", (home) => installCrapper(home)],
+  ["only mutator", (home) => installStub(home, "mutator", MUTATOR_FROM_MARKERS)],
+];
+for (const [installed, install] of TOOL_SETS)
+  test(`a git error reading the changed lines stops the run with no facts file, ${installed} installed`, () => {
+    const repo = makeRepo(
+      { "package.json": PKG, "src/a.ts": "export const a = 1;\n" },
+      { "src/a.ts": "export const a = 1 > 0; // mut > >= killed\n" },
+    );
+    const blob = git(repo, ["rev-parse", "HEAD:src/a.ts"]);
+    rmSync(path.join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    const home = tempDir("harry-metrics-home-");
+    install(home);
+
+    const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+    assert.equal(run.status, 1, run.facts);
+    assert.equal(run.facts, "");
+    assert.match(run.stderr, /git diff -U0 .*failed/);
+    assert.deepEqual([...calls(home, "crapper"), ...calls(home, "mutator")], [], "a tool ran");
+  });
+
 function auditRepo(): string {
   const repo = makeRepo(
     {
@@ -152,6 +184,7 @@ test("audit runs dryer and complexity-only crapper on a tracked snapshot and wri
   assert.match(readFileSync(path.join(run.out, "crap.edn"), "utf8"), /"big"/);
   assert.match(toolSection(facts, "crapper"), /`big`/);
   assert.equal(lastLine(facts), "Exit: 0");
+  assert.doesNotMatch(facts, /^Tools:/m, "an audit writes no Tools line");
   assert.doesNotMatch(
     `${facts}${readFileSync(path.join(run.out, "crap.edn"), "utf8")}`,
     /ghost|\.worktrees/,
@@ -160,9 +193,28 @@ test("audit runs dryer and complexity-only crapper on a tracked snapshot and wri
     const root = argAfter(c.args, "--root") ?? "";
     assert.ok(!root.startsWith(repo), `ran in the checkout: ${root}`);
   }
+  assert.deepEqual(
+    calls(home, "crapper").map((c) => c.args.includes("--no-coverage")),
+    [true],
+    "the complexity-only run read a coverage report",
+  );
   assert.deepEqual(calls(home, "mutator"), []);
   assert.deepEqual(pmCalls(bin), []);
   assert.equal(status(repo), before);
+});
+
+test("audit --run-tests with no tracked source file says each tool skipped the checkout", () => {
+  const home = tempDir("harry-metrics-home-");
+  installCrapper(home);
+  installStub(home, "mutator", MUTATOR_FROM_MARKERS);
+
+  const run = runAudit(makeRepo({}, { "notes.md": "x\n" }), home, fakeBin(), ["--run-tests"]);
+
+  assert.equal(run.status, 0, run.stderr);
+  const facts = readFileSync(path.join(run.out, "metrics.md"), "utf8");
+  const skipped = "\n\nskipped: no tracked source files\n";
+  assert.ok(toolSection(facts, "crapper").endsWith(skipped), facts);
+  assert.ok(toolSection(facts, "mutator").includes(`)${skipped}`), facts);
 });
 
 test("audit --run-tests adds coverage and mutator in the checkout and leaves it as it was", () => {

@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The laws import is now relative.** `/harry:sync` writes `@harry/HARRY.md` into your
   global `CLAUDE.md` instead of a full path, so it still works when
   `$CLAUDE_CONFIG_DIR` is a relative path. The next sync rewrites the old line.
+- **The metrics facts file says what became of each tool.** A `Tools:` line at its head
+  gives dryer, crapper and mutator one state each: not installed, skipped, failed or ran,
+  with counts of what a run left out, such as a coverage command that failed. Each
+  mutator heading now gives the reason its group ran without coverage. The
+  executing skill copies that line into the item's `metrics at` record instead of working
+  it out from the rest of the file.
 
 ### Removed
 

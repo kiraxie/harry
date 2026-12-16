@@ -15,7 +15,7 @@ A **record** is a check a `## Progress` line reports, of one of five **kinds**:
 | mutant replay | `mutant at <sha7>: <file>:<line> <mutation>, <killed by <test> \| survived>` | the file it mutates and the test it names |
 | test watched failing | `AC-<n>: watched failing at <sha7>: <test>, <the failure it gave>` | the test it names, as the first commit after `<sha7>` to add or change it has it |
 | probe | `AC-<n>: probe at <sha7>: <prompt>, old → <answer>, new → <answer> (<fixture>, <reply>)` | the probed text, as its saved fixture holds it |
-| metrics run | `metrics at <sha7>: <tools run>, <tools skipped or failed>, 1-minute load <load> — <facts file>` | the files whose sites it lists |
+| metrics run | `metrics at <sha7>: <tools>, 1-minute load <load> — <facts file>` | the files whose sites it lists |
 
 A line that reports several checks holds several records; a line naming
 a commit range is recorded at the range's head. Your value is your independence; a

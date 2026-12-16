@@ -4,7 +4,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { exitLine, FACTS_LISTS } from "../src/commands/metrics.ts";
+import {
+  exitLine,
+  FACTS_LISTS,
+  TOOL_COUNTS,
+  TOOL_STATES,
+  TOOLS_LABEL,
+} from "../src/commands/metrics.ts";
 import { readProse } from "./citations.ts";
 import { section } from "./section.ts";
 
@@ -45,7 +51,13 @@ test("each metrics failed line step 2 writes is one Resuming reads", () => {
   }
 });
 
-test("each facts-file list the metrics at line and the rubric's hits name is one metrics writes", () => {
+const codeSpans = (rel: string, text: string): string[] =>
+  readProse(rel, text).flatMap((block) => block.code.map((span) => span.value));
+
+const labels = (rel: string, text: string): string[] =>
+  codeSpans(rel, text).filter((value) => /^[A-Za-z][A-Za-z ]*:$/.test(value));
+
+test("each facts-file list the rubric's hits name is one metrics writes", () => {
   const rubricPath = path.join("references", "review-rubric.md");
   const bullet = section(
     read(rubricPath),
@@ -53,22 +65,28 @@ test("each facts-file list the metrics at line and the rubric's hits name is one
     "- **Metrics facts are answered line by line.**",
     "- **A review beside a metrics run reads only.**",
   );
-  const record = read(EXECUTING)
-    .split("\n")
-    .find((line) => line.includes("Once a run has ended with exit 0"));
-  assert.ok(record, "step 2 has no metrics at sentence");
-  const named = (rel: string, text: string): string[] =>
-    readProse(rel, text)
-      .flatMap((block) => block.code.map((span) => span.value))
-      .filter((value) => /^[A-Za-z][A-Za-z ]*:$/.test(value));
-  const lists = new Set([...named(EXECUTING, record), ...named(rubricPath, bullet)]);
-  assert.ok(lists.has(FACTS_LISTS.notMeasured), "neither text names the not-measured list");
+  const lists = new Set(labels(rubricPath, bullet));
+  assert.ok(lists.has(FACTS_LISTS.notMeasured), "the rubric does not name the not-measured list");
   const written: string[] = Object.values(FACTS_LISTS);
   for (const list of lists)
     assert.ok(
       written.includes(list),
       `\`${list}\` is named in the prose but metrics writes no such list`,
     );
+});
+
+const metricsAtSentence = (): string =>
+  section(read(EXECUTING), EXECUTING, "Once a run has ended with exit 0", "3. **Review.**");
+
+test("the line step 2 copies the tools from is the one metrics writes", () => {
+  assert.deepEqual([...new Set(labels(EXECUTING, metricsAtSentence()))], [TOOLS_LABEL]);
+});
+
+test("recorded-evidence's metrics row has the form step 2 writes", () => {
+  const evidence = path.join("references", "recorded-evidence.md");
+  const written = spans(EXECUTING, metricsAtSentence(), "metrics at ");
+  assert.equal(written.length, 1, "step 2 writes one `metrics at` form");
+  assert.deepEqual(spans(evidence, read(evidence), "metrics at "), written);
 });
 
 const RESUMING = (): string => section(read(EXECUTING), EXECUTING, "**Resuming**", "## Steps");
@@ -96,14 +114,41 @@ test("each table row about a facts file names an Exit line the facts file ends w
     );
 });
 
+const metricsHelp = (): string =>
+  execFileSync(
+    process.execPath,
+    [path.join(repoRoot, "src", "companion.ts"), "metrics", "--help"],
+    { encoding: "utf8" },
+  );
+
 test("`companion metrics --help` names the Exit line the facts file ends with", () => {
-  const cli = path.join(repoRoot, "src", "companion.ts");
-  const help = execFileSync(process.execPath, [cli, "metrics", "--help"], { encoding: "utf8" });
+  const help = metricsHelp();
   const form = exitLine(0).replace(/0$/, "<code>");
   assert.ok(
     help.includes(`last line is \`${form}\``),
     `--help does not say the facts file's last line is \`${form}\``,
   );
+});
+
+const toolsEntry = (): string =>
+  section(metricsHelp(), "--help", `\`${TOOLS_LABEL}\` line`, "Its last line");
+
+test("`companion metrics --help` names each state the Tools line can hold, and none else", () => {
+  const states = section(toolsEntry(), "--help", `\`${TOOLS_LABEL}\``, "    dryer ");
+  assert.deepEqual(
+    [...new Set(codeSpans("--help", states))].sort(),
+    ["Base:", TOOLS_LABEL, ...Object.values(TOOL_STATES)].sort(),
+  );
+});
+
+test("`companion metrics --help` names each tool's counts as metrics writes them, in order", () => {
+  const entry = toolsEntry();
+  const tools = Object.keys(TOOL_COUNTS) as (keyof typeof TOOL_COUNTS)[];
+  for (const [i, tool] of tools.entries()) {
+    const next = tools[i + 1];
+    const own = section(entry, "--help", `    ${tool} `, next && `    ${next} `);
+    assert.deepEqual(codeSpans("--help", own), [...TOOL_COUNTS[tool]], `${tool}'s counts`);
+  }
 });
 
 const SENTENCE_END = /[.?!]\s/g;
@@ -163,9 +208,6 @@ const names = (named: string[], head: string): boolean =>
       span.startsWith(`${head} at `) ||
       span.startsWith(`${head} …`),
   );
-
-const codeSpans = (rel: string, text: string): string[] =>
-  readProse(rel, text).flatMap((block) => block.code.map((span) => span.value));
 
 test("every line steps 2–3 append to Progress is named by Resuming and doc-types", () => {
   const executing = read(EXECUTING);

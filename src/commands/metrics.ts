@@ -85,43 +85,110 @@ export const FACTS_LISTS = {
   notMeasured: "Not measured:",
 } as const;
 
+export const TOOLS_LABEL = "Tools:";
+
+export const TOOL_STATES = {
+  missing: "not installed",
+  skipped: "skipped",
+  failed: "failed",
+  ran: "ran",
+} as const;
+
+export const TOOL_COUNTS = {
+  dryer: [],
+  crapper: ["groups failed", "coverage failed", "no coverage"],
+  mutator: ["coverage failed", "no coverage", "files failed", "files not measured"],
+} as const satisfies Record<ToolName, readonly string[]>;
+
+type Counts<T extends ToolName> = Record<(typeof TOOL_COUNTS)[T][number], number>;
+
+type ToolOutcome<T extends ToolName> =
+  | { state: "missing" | "skipped" | "failed" }
+  | { state: "ran"; counts: Counts<T> };
+
+interface Report<T extends ToolName> {
+  outcome: ToolOutcome<T>;
+  text: string;
+}
+
+function outcomeText<T extends ToolName>(name: T, outcome: ToolOutcome<T>): string {
+  const state = `${name} ${TOOL_STATES[outcome.state]}`;
+  if (outcome.state !== "ran") return state;
+  const counts: Record<string, number> = outcome.counts;
+  const named = TOOL_COUNTS[name].filter((what) => counts[what] > 0);
+  return named.length > 0
+    ? `${state} (${named.map((what) => `${what}: ${counts[what]}`).join(", ")})`
+    : state;
+}
+
 function failed(err: unknown, tool: Tool): string {
   return `${FACTS_LISTS.groupFailed} ${(err as Error).message.trim()} (tool commit ${tool.commit})`;
 }
 
-function attempt(tool: Tool, body: (tool: Tool) => string): string {
+function attempt<R>(tool: Tool, body: () => R, onFailure: (text: string) => R): R {
   try {
-    return body(tool);
+    return body();
   } catch (err) {
     rethrowInterrupt(err);
-    return failed(err, tool);
+    return onFailure(failed(err, tool));
   }
 }
 
-function section(name: ToolName, tool: Tool | Missing, body: (tool: Tool) => string): string {
-  if (isMissing(tool)) return `## ${name}\n\n${tool.missing}\n`;
-  return `## ${name} (${tool.commit.slice(0, 7)})\n\n${attempt(tool, body)}\n`;
+function attemptText(tool: Tool | Missing, body: (tool: Tool) => string): string {
+  if (isMissing(tool)) return tool.missing;
+  return attempt(
+    tool,
+    () => body(tool),
+    (text) => text,
+  );
 }
 
-interface Coverage {
-  /** Null when a coverage report is ready, else why the group is scored without one. */
-  gap: string | null;
-  how: string;
-  /** The coverage command that ran, null when none could. */
-  command: string | null;
+function attemptReport<T extends ToolName>(
+  tool: Tool | Missing,
+  body: (tool: Tool) => Report<T>,
+): Report<T> {
+  if (isMissing(tool)) return { outcome: { state: "missing" }, text: tool.missing };
+  return attempt<Report<T>>(
+    tool,
+    () => body(tool),
+    (text) => ({ outcome: { state: "failed" }, text }),
+  );
 }
+
+function section(name: ToolName, tool: Tool | Missing, text: string): string {
+  const commit = isMissing(tool) ? "" : ` (${tool.commit.slice(0, 7)})`;
+  return `## ${name}${commit}\n\n${text}\n`;
+}
+
+type Coverage =
+  | { kind: "ready"; command: string }
+  | { kind: "failed"; command: string; reason: string }
+  | { kind: "none"; reason: string };
+
+type CoverageOf = (group: Group) => Coverage;
 
 function measureCoverage(root: string, group: Group, override: string | null): Coverage {
   const plan = coveragePlan(root, group, override);
-  if ("skip" in plan) {
-    return { gap: plan.skip, how: `complexity only: ${plan.skip}`, command: null };
-  }
+  if ("skip" in plan) return { kind: "none", reason: plan.skip };
   const gap = runCoverage(path.join(root, group.dir), plan);
-  return {
-    gap,
-    how: gap === null ? `coverage: ${plan.label}` : `complexity only: ${gap}`,
-    command: plan.label,
-  };
+  return gap === null
+    ? { kind: "ready", command: plan.label }
+    : { kind: "failed", command: plan.label, reason: gap };
+}
+
+function coverageCounts(coverages: Coverage[]) {
+  const of = (kind: Coverage["kind"]) => coverages.filter((c) => c.kind === kind).length;
+  return { "coverage failed": of("failed"), "no coverage": of("none") };
+}
+
+const COVERAGE_HEADING = {
+  crapper: { ready: (command: string) => `coverage: ${command}`, without: "complexity only" },
+  mutator: { ready: () => "uncovered lines skipped", without: "every site run" },
+};
+
+function coverageHeading(name: keyof typeof COVERAGE_HEADING, coverage: Coverage): string {
+  const { ready, without } = COVERAGE_HEADING[name];
+  return coverage.kind === "ready" ? ready(coverage.command) : `${without}: ${coverage.reason}`;
 }
 
 function groupLabel(group: Group): string {
@@ -152,10 +219,10 @@ function crapperGroup(
   base: string,
   group: Group,
   before: Map<string, number>,
-  coverageGap: string | null,
+  coverage: Coverage,
 ): string {
   const dir = path.join(root, group.dir);
-  const after = runCrapper(tool, dir, group.files, coverageGap === null);
+  const after = runCrapper(tool, dir, group.files, coverage.kind === "ready");
   const spans = functionSpans(tool, dir, group.files);
   const hits = judge(after, before, spans, (file) =>
     changedRanges(root, base, repoPath(group, file)),
@@ -164,71 +231,55 @@ function crapperGroup(
   return lines.length > 0 ? lines.join("\n") : "No new or touched function crosses the bar.";
 }
 
-interface Phase {
-  crapper: string | null;
-  mutator: string | null;
-  problems: string[];
+function groupSection(
+  name: keyof typeof COVERAGE_HEADING,
+  group: Group,
+  coverage: Coverage,
+  text: string,
+): string {
+  return `### ${groupLabel(group)} — ${coverageHeading(name, coverage)}\n\n${text}`;
 }
 
-function eachGroup(groups: Group[], tool: Tool, body: (group: Group) => [string, string]): string {
-  return groups
-    .map((group) => {
-      let heading: string;
-      let text: string;
-      try {
-        [heading, text] = body(group);
-      } catch (err) {
-        rethrowInterrupt(err);
-        heading = "";
-        text = failed(err, tool);
-      }
-      return `### ${groupLabel(group)}${heading ? ` — ${heading}` : ""}\n\n${text}`;
-    })
-    .join("\n\n");
+function eachGroup(
+  name: keyof typeof COVERAGE_HEADING,
+  groups: Group[],
+  tool: Tool,
+  coverageOf: CoverageOf,
+  body: (group: Group, coverage: Coverage) => string,
+): { text: string; reported: Group[] } {
+  const reported: Group[] = [];
+  const parts = groups.map((group) => {
+    const coverage = coverageOf(group);
+    const text = attempt(
+      tool,
+      () => {
+        const own = body(group, coverage);
+        reported.push(group);
+        return own;
+      },
+      (failure) => failure,
+    );
+    return groupSection(name, group, coverage, text);
+  });
+  return { text: parts.join("\n\n"), reported };
 }
 
-type MutatorBody = (tool: Tool) => (group: Group, coverage: Coverage) => [string, string];
-
-/**
- * Coverage, crapper and mutator in the user's checkout, under the artifact
- * guard. `crapperBody` scores one group; null leaves crapper out of the phase.
- * `mutatorBody` runs mutator on one group, once the factory has set it up.
- */
-function checkoutPhase(
+function checkoutPhase<R>(
   root: string,
   groups: Group[],
   tools: Tools,
   coverageCommand: string | null,
-  crapperBody: ((tool: Tool) => (group: Group, gap: string | null) => string) | null,
-  mutatorBody: MutatorBody,
-): Phase {
+  body: (coverageOf: CoverageOf) => R,
+): { result: R; problems: string[] } {
   const guarded = withArtifactGuard(root, ["", ...groups.map((g) => g.dir)], () => {
-    const needsCoverage =
-      (crapperBody !== null && !isMissing(tools.crapper)) || !isMissing(tools.mutator);
+    const needsCoverage = !isMissing(tools.crapper) || !isMissing(tools.mutator);
     const coverage = new Map<Group, Coverage>(
       needsCoverage ? groups.map((g) => [g, measureCoverage(root, g, coverageCommand)]) : [],
     );
-    const covOf = (g: Group) => coverage.get(g) as Coverage;
-
-    const crapper =
-      crapperBody === null || isMissing(tools.crapper)
-        ? null
-        : attempt(tools.crapper, (tool) => {
-            const score = crapperBody(tool);
-            return eachGroup(groups, tool, (g) => [covOf(g).how, score(g, covOf(g).gap)]);
-          });
-
-    const mutator = isMissing(tools.mutator)
-      ? null
-      : attempt(tools.mutator, (tool) => {
-          const body = mutatorBody(tool);
-          return eachGroup(groups, tool, (group) => body(group, covOf(group)));
-        });
-
-    return { crapper, mutator };
+    return body((group) => coverage.get(group) as Coverage);
   });
   return {
-    ...guarded.result,
+    result: guarded.result,
     problems: [
       ...guarded.leftovers.map((l) => `left in the checkout: ${l}`),
       ...guarded.unrestored.map((u) => `not restored: ${u}`),
@@ -267,28 +318,34 @@ function survivorLines(group: Group, outcomes: Outcome[]): string {
   return survivors.map((s) => renderSurvivor(s, `${repoPath(group, s.file)}:${s.line}`)).join("\n");
 }
 
-function coverageHeading(coverage: Coverage): string {
-  return coverage.gap === null ? "uncovered lines skipped" : "every site run (no coverage)";
-}
-
-/** Audit mode: every site in every tracked file, with today's default test command. */
-function auditMutator(root: string): MutatorBody {
+/** Every site in every tracked file, with today's default test command. */
+function auditMutator(root: string, groups: Group[], tool: Tool, coverageOf: CoverageOf): string {
   const pm = packageManager(root);
-  return (tool) => (group, coverage) => {
+  return eachGroup("mutator", groups, tool, coverageOf, (group, coverage) => {
     const testCommand = group.kind === "node" ? `${pm} test` : null;
     const outcomes = runMutator(
       tool,
       path.join(root, group.dir),
       group.files,
-      coverage.gap === null,
+      coverage.kind === "ready",
       {
         testCommand,
         lines: null,
         maxWorkers: null,
       },
     );
-    return [coverageHeading(coverage), survivorLines(group, outcomes)];
-  };
+    return survivorLines(group, outcomes);
+  }).text;
+}
+
+function auditCrapper(root: string, groups: Group[], tool: Tool, coverageOf: CoverageOf): string {
+  return eachGroup("crapper", groups, tool, coverageOf, (group, coverage) => {
+    const dir = path.join(root, group.dir);
+    return renderOverBar(runCrapper(tool, dir, group.files, coverage.kind === "ready"), {
+      spans: functionSpans(tool, dir, group.files),
+      where: (s) => `${repoPath(group, s.file)}:${s.start}`,
+    });
+  }).text;
 }
 
 function changedLinesOf(root: string, base: string, groups: Group[]): ChangedLines {
@@ -341,68 +398,104 @@ function unitMutator(
   groups: Group[],
   changed: ChangedLines,
   opts: UnitOptions,
-): MutatorBody {
+  tool: Tool,
+  coverageOf: CoverageOf,
+): Report<"mutator"> {
   const pm = packageManager(root);
   const testCommandOf = (group: Group) =>
     opts.testCommand ?? (group.kind === "node" ? `${pm} test` : null);
-  return (tool) => {
-    const selection = selectSites(tool, root, groups, changed, opts.maxMutants, (group, file) =>
-      checkFile(tool, path.join(root, group.dir), file, testCommandOf(group)),
+  let filesFailed = 0;
+  let filesNotMeasured = 0;
+  const selection = selectSites(tool, root, groups, changed, opts.maxMutants, (group, file) =>
+    checkFile(tool, path.join(root, group.dir), file, testCommandOf(group)),
+  );
+  const parts = groups.map((group) => {
+    const coverage = coverageOf(group);
+    const sel = selection.get(group) as Walk<NotMeasured, MutantTests>;
+    const testCommand = testCommandOf(group);
+    const runs = runSelected(
+      tool,
+      path.join(root, group.dir),
+      sel.selected,
+      coverage.kind === "ready",
+      (file) => {
+        const t = sel.passed.get(file);
+        return t?.kind === "covering" ? t.command : testCommand;
+      },
+      opts.maxWorkers,
     );
-    return (group, coverage) => {
-      const sel = selection.get(group) as Walk<NotMeasured, MutantTests>;
-      const testCommand = testCommandOf(group);
-      const runs = runSelected(
-        tool,
-        path.join(root, group.dir),
-        sel.selected,
-        coverage.gap === null,
-        (file) => {
-          const t = sel.passed.get(file);
-          return t?.kind === "covering" ? t.command : testCommand;
-        },
-        opts.maxWorkers,
-      );
-      const outcomes = runs.flatMap((r) => ("outcomes" in r ? r.outcomes : []));
-      const failures = runs.filter((r) => "failed" in r);
-      const failedSites = failures.reduce((n, r) => n + r.sites, 0);
-      const uncovered = sel.selected.length - outcomes.length - failedSites;
-      const ranTests = runs.flatMap((r) => {
-        const t = sel.passed.get(r.file);
-        return "outcomes" in r && r.outcomes.length > 0 && t !== undefined
-          ? fileLines(group, r.file, mutantTestsText(t))
-          : [];
-      });
-      const facts = [
-        `Test command: ${testCommand === null ? "mutator's default for the language" : `\`${testCommand}\``} · Coverage command: ${coverage.command === null ? "none" : `\`${coverage.command}\``}`,
-        `Sites on changed lines: ${sel.sites.length} · run: ${outcomes.length} · not run (uncovered): ${uncovered}${failedSites > 0 ? ` · failed: ${failedSites}` : ""} · not measured: ${sel.unmeasured.length} · not selected (--max-mutants): ${sel.notSelected.length}`,
+    const outcomes = runs.flatMap((r) => ("outcomes" in r ? r.outcomes : []));
+    const failures = runs.filter((r) => "failed" in r);
+    const failedSites = failures.reduce((n, r) => n + r.sites, 0);
+    const uncovered = sel.selected.length - outcomes.length - failedSites;
+    const ranTests = runs.flatMap((r) => {
+      const t = sel.passed.get(r.file);
+      return "outcomes" in r && r.outcomes.length > 0 && t !== undefined
+        ? fileLines(group, r.file, mutantTestsText(t))
+        : [];
+    });
+    const facts = [
+      `Test command: ${testCommand === null ? "mutator's default for the language" : `\`${testCommand}\``} · Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
+      `Sites on changed lines: ${sel.sites.length} · run: ${outcomes.length} · not run (uncovered): ${uncovered}${failedSites > 0 ? ` · failed: ${failedSites}` : ""} · not measured: ${sel.unmeasured.length} · not selected (--max-mutants): ${sel.notSelected.length}`,
+      "",
+      survivorLines(group, outcomes),
+    ];
+    if (ranTests.length > 0) facts.push("", "Tests per mutant:", ...ranTests);
+    if (failures.length > 0) {
+      facts.push(
         "",
-        survivorLines(group, outcomes),
-      ];
-      if (ranTests.length > 0) facts.push("", "Tests per mutant:", ...ranTests);
-      if (failures.length > 0) {
-        facts.push(
-          "",
-          FACTS_LISTS.filesFailed,
-          ...failures.flatMap((f) => fileLines(group, f.file, f.failed)),
-        );
-      }
-      if (sel.notMeasured.length > 0) {
-        facts.push(
-          "",
-          FACTS_LISTS.notMeasured,
-          ...sel.notMeasured.flatMap((n) => fileLines(group, n.file, notMeasuredText(n))),
-        );
-      }
-      if (sel.notSelected.length > 0) {
-        facts.push(
-          "",
-          "Not selected (--max-mutants):",
-          ...notSelectedLines(group, sel.notSelected),
-        );
-      }
-      return [coverageHeading(coverage), facts.join("\n")];
-    };
+        FACTS_LISTS.filesFailed,
+        ...failures.flatMap((f) => fileLines(group, f.file, f.failed)),
+      );
+    }
+    if (sel.notMeasured.length > 0) {
+      facts.push(
+        "",
+        FACTS_LISTS.notMeasured,
+        ...sel.notMeasured.flatMap((n) => fileLines(group, n.file, notMeasuredText(n))),
+      );
+    }
+    if (sel.notSelected.length > 0) {
+      facts.push("", "Not selected (--max-mutants):", ...notSelectedLines(group, sel.notSelected));
+    }
+    filesFailed += failures.length;
+    filesNotMeasured += sel.notMeasured.length;
+    return groupSection("mutator", group, coverage, facts.join("\n"));
+  });
+  return {
+    outcome: {
+      state: "ran",
+      counts: {
+        ...coverageCounts(groups.map(coverageOf)),
+        "files failed": filesFailed,
+        "files not measured": filesNotMeasured,
+      },
+    },
+    text: parts.join("\n\n"),
+  };
+}
+
+function unitCrapper(
+  root: string,
+  base: string,
+  groups: Group[],
+  tool: Tool,
+  coverageOf: CoverageOf,
+): Report<"crapper"> {
+  const before = beforeRun(tool, root, base, groups);
+  const { text, reported } = eachGroup("crapper", groups, tool, coverageOf, (group, coverage) =>
+    crapperGroup(tool, root, base, group, before.get(group) ?? new Map(), coverage),
+  );
+  if (reported.length === 0) return { outcome: { state: "failed" }, text };
+  return {
+    outcome: {
+      state: "ran",
+      counts: {
+        "groups failed": groups.length - reported.length,
+        ...coverageCounts(reported.map(coverageOf)),
+      },
+    },
+    text,
   };
 }
 
@@ -532,43 +625,55 @@ async function runUnit(
 ): Promise<void> {
   const { root, base, changed, groups } = unitScope(cwd, baseRef, opts);
   const head = headOf(root);
+  const changedLines = changedLinesOf(root, base, groups);
   const tools = loadTools();
-  const none = "skipped: no changed source files";
+  const none = {
+    outcome: { state: "skipped" as const },
+    text: "skipped: no changed source files",
+  };
   const inScope = new Set(groups.flatMap((g) => g.files.map((f) => repoPath(g, f))));
 
-  const dryer = section("dryer", tools.dryer, (tool) => {
+  const dryer = attemptReport<"dryer">(tools.dryer, (tool) => {
     if (inScope.size === 0) return none;
     const pairs = withSnapshot(root, head, (dir) => runDryer(tool, dir));
     const hits = renderPairs(touching(pairs, inScope), "No duplicate pair touches a changed file.");
-    return `${hits}\n\n${DRYER_SCOPE_NOTE}`;
+    return { outcome: { state: "ran", counts: {} }, text: `${hits}\n\n${DRYER_SCOPE_NOTE}` };
   });
 
-  const phase =
+  const { result, problems } =
     groups.length === 0
-      ? { crapper: none, mutator: none, problems: [] }
-      : checkoutPhase(
-          root,
-          groups,
-          tools,
-          opts.coverageCommand,
-          (tool) => {
-            const before = beforeRun(tool, root, base, groups);
-            return (group, gap) =>
-              crapperGroup(tool, root, base, group, before.get(group) ?? new Map(), gap);
+      ? {
+          result: {
+            crapper: attemptReport<"crapper">(tools.crapper, () => none),
+            mutator: attemptReport<"mutator">(tools.mutator, () => none),
           },
-          unitMutator(root, groups, changedLinesOf(root, base, groups), opts),
-        );
+          problems: [],
+        }
+      : checkoutPhase(root, groups, tools, opts.coverageCommand, (coverageOf) => ({
+          crapper: attemptReport(tools.crapper, (tool) =>
+            unitCrapper(root, base, groups, tool, coverageOf),
+          ),
+          mutator: attemptReport(tools.mutator, (tool) =>
+            unitMutator(root, groups, changedLines, opts, tool, coverageOf),
+          ),
+        }));
+  const { crapper, mutator } = result;
+  const states = [
+    outcomeText("dryer", dryer.outcome),
+    outcomeText("crapper", crapper.outcome),
+    outcomeText("mutator", mutator.outcome),
+  ].join(" · ");
 
   const only = opts.only === null ? "" : ` · Only: ${opts.only}`;
   writeFacts(
     path.resolve(cwd, out),
-    `Base: ${baseRef} (branch point ${base.slice(0, 7)}) · Head: ${head.slice(0, 7)} · Changed source files: ${changed.length}${only}`,
+    `Base: ${baseRef} (branch point ${base.slice(0, 7)}) · Head: ${head.slice(0, 7)} · Changed source files: ${changed.length}${only}\n\n${TOOLS_LABEL} ${states}`,
     [
-      dryer,
-      section("crapper", tools.crapper, () => phase.crapper ?? ""),
-      section("mutator", tools.mutator, () => phase.mutator ?? ""),
+      section("dryer", tools.dryer, dryer.text),
+      section("crapper", tools.crapper, crapper.text),
+      section("mutator", tools.mutator, mutator.text),
     ],
-    phase.problems,
+    problems,
   );
 }
 
@@ -584,7 +689,7 @@ async function runAudit(cwd: string, out: string, runTests: boolean): Promise<vo
   const outDir = path.resolve(cwd, out);
   mkdirSync(outDir, { recursive: true });
 
-  const dryer = section("dryer", tools.dryer, (tool) => {
+  const dryer = attemptText(tools.dryer, (tool) => {
     const pairs = withSnapshot(root, head, (dir) => {
       const found = runDryer(tool, dir);
       if (existsSync(path.join(dir, ".metrics/dry.edn"))) {
@@ -595,48 +700,49 @@ async function runAudit(cwd: string, out: string, runTests: boolean): Promise<vo
     return `${renderPairs(pairs, "No duplicate pair found.")}\n\n${DRYER_SCOPE_NOTE}`;
   });
 
-  const phase = runTests
-    ? checkoutPhase(
-        root,
-        groupFiles(root, trackedSourceFiles(root)),
-        tools,
-        null,
-        (tool) => (group, gap) => {
-          const dir = path.join(root, group.dir);
-          return renderOverBar(runCrapper(tool, dir, group.files, gap === null), {
-            spans: functionSpans(tool, dir, group.files),
-            where: (s) => `${repoPath(group, s.file)}:${s.start}`,
-          });
-        },
-        auditMutator(root),
-      )
-    : null;
+  const groups = runTests ? groupFiles(root, trackedSourceFiles(root)) : [];
+  const { result: inCheckout, problems } =
+    groups.length === 0
+      ? { result: null, problems: [] }
+      : checkoutPhase(root, groups, tools, null, (coverageOf) => ({
+          crapper: attemptText(tools.crapper, (tool) =>
+            auditCrapper(root, groups, tool, coverageOf),
+          ),
+          mutator: attemptText(tools.mutator, (tool) =>
+            auditMutator(root, groups, tool, coverageOf),
+          ),
+        }));
+  const noSource = "skipped: no tracked source files";
 
-  const crapper = section("crapper", tools.crapper, (tool) => {
-    const complexity = attempt(tool, () =>
-      withSnapshot(root, head, (dir) => {
-        const entries = runCrapper(tool, dir, [], false);
-        copyFrom(dir, ".metrics/crap.edn", path.join(outDir, "crap.edn"));
-        return renderOverBar(entries);
-      }),
-    );
-    const parts = [`### complexity only, tracked files at ${head.slice(0, 7)}\n\n${complexity}`];
-    if (phase?.crapper) parts.push(phase.crapper);
-    return parts.join("\n\n");
-  });
-  const mutator = section(
-    "mutator",
-    tools.mutator,
-    () =>
-      phase?.mutator ??
-      "skipped: runs only with --run-tests (it runs the test suite once per mutant)",
+  const complexity = attemptText(tools.crapper, (tool) =>
+    withSnapshot(root, head, (dir) => {
+      const entries = runCrapper(tool, dir, [], false);
+      copyFrom(dir, ".metrics/crap.edn", path.join(outDir, "crap.edn"));
+      return renderOverBar(entries);
+    }),
   );
+  const crapper = isMissing(tools.crapper)
+    ? tools.crapper.missing
+    : [
+        `### complexity only, tracked files at ${head.slice(0, 7)}\n\n${complexity}`,
+        ...(runTests ? [inCheckout?.crapper ?? noSource] : []),
+      ].join("\n\n");
+  const notRun = runTests
+    ? noSource
+    : "skipped: runs only with --run-tests (it runs the test suite once per mutant)";
+  const mutator = isMissing(tools.mutator)
+    ? tools.mutator.missing
+    : (inCheckout?.mutator ?? notRun);
 
   writeFacts(
     path.join(outDir, "metrics.md"),
     `Audit of ${head.slice(0, 7)} (tracked files)${runTests ? " · with --run-tests" : ""}`,
-    [dryer, crapper, mutator],
-    phase?.problems ?? [],
+    [
+      section("dryer", tools.dryer, dryer),
+      section("crapper", tools.crapper, crapper),
+      section("mutator", tools.mutator, mutator),
+    ],
+    problems,
   );
 }
 

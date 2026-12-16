@@ -88,7 +88,10 @@ test("a --coverage-command that leaves no lcov.info is a coverage gap", () => {
     toolSection(run.facts, "crapper"),
     /complexity only: coverage command `true` produced no lcov\.info/,
   );
-  assert.match(toolSection(run.facts, "mutator"), /— every site run \(no coverage\)/);
+  assert.match(
+    toolSection(run.facts, "mutator"),
+    /— every site run: coverage command `true` produced no lcov\.info/,
+  );
   assert.ok(mutatorRuns(home)[0].args.includes("--no-coverage"));
 });
 
