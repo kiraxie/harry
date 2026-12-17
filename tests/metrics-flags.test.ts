@@ -331,8 +331,8 @@ test("--only <dir> limits the run to the groups at that dir", () => {
   assert.equal(run.status, 0, run.stderr);
   const px = path.join(repo, "packages/x");
   assert.deepEqual(
-    mutatorRuns(home).map((c) => [argAfter(c.args, "--root"), argAfter(c.args, "--test-command")]),
-    [[px, "make check"]],
+    mutatorRuns(home).map((c) => argAfter(c.args, "--test-command")),
+    ["cd 'packages/x' && make check"],
   );
   assert.deepEqual(
     pmCalls(bin).map((c) => c.cwd),

@@ -201,8 +201,8 @@ test("a scan error in one group fails the whole mutator section, naming the grou
   );
   const home = tempDir("harry-metrics-home-");
   installCrapper(home);
-  const skipsY = `if (args.includes("--scan") && root.endsWith("packages/y")) {
-  process.stderr.write("Skipping test file src/y.ts\\n");
+  const skipsY = `if (args.includes("--scan") && args.includes("packages/y/src/y.ts")) {
+  process.stderr.write("Skipping test file packages/y/src/y.ts\\n");
   process.exit(0);
 }`;
   installStub(home, "mutator", `${skipsY}\n${MUTATOR_FROM_MARKERS}`);
@@ -213,7 +213,7 @@ test("a scan error in one group fails the whole mutator section, naming the grou
   const mutator = toolSection(run.facts, "mutator");
   assert.match(
     mutator,
-    /failed: packages\/y: mutator --scan printed no header for src\/y\.ts/,
+    /failed: packages\/y: mutator --scan printed no header for packages\/y\/src\/y\.ts/,
     mutator,
   );
   assert.doesNotMatch(mutator, /### packages\/x/, mutator);

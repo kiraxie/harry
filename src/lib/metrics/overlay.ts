@@ -1,7 +1,9 @@
 import path from "node:path";
 
 import { pluginRoot } from "../plugin-root.ts";
-import { failureTail, runToolPython, type Tool } from "./tools.ts";
+import { repoPath } from "./groups.ts";
+import type { Place } from "./mutator.ts";
+import { failureTail, runToolPython, type Tool, type ToolRun } from "./tools.ts";
 
 /**
  * The overlay check: whether mutator's worker can measure a file at all, and which
@@ -24,18 +26,21 @@ export interface NotMeasured {
  * test files that reach it, then the whole suite. `whole`: the test command alone.
  */
 export type MutantTests =
-  | { kind: "covering"; command: string; files: number }
-  | { kind: "whole"; why: string };
+  | { kind: "covering"; command: string; files: number; note: string | null }
+  | { kind: "whole"; why: string; note: string | null };
 
 export type FileCheck = { rejected: NotMeasured } | { passed: MutantTests };
 
-/** The check's runs per file at most: the worker baseline, the canary, the covering tests. */
+/**
+ * The check's runs of the whole test command per file at most: the worker baseline, the
+ * canary, the covering tests. A per-test map adds a run alone of each test file the canary fails.
+ */
 export const OVERLAY_CHECK_RUNS = 3;
 
 const OVERLAY_VERDICTS = { baseline: ["pass", "fail"], canary: ["pass", "fail"] } as const;
 
 /**
- * Checks `file` (relative to `dir`) in one worker that mutator's own code builds
+ * Checks `file` (relative to the group) in one worker that mutator's own code builds
  * (src/lib/metrics/overlay-check.py): a red worker baseline, or a canary that
  * breaks the file and leaves the tests green, means mutator's outcomes for it
  * would be false kills or false survivors. Else the tests its mutants run.
@@ -43,30 +48,60 @@ const OVERLAY_VERDICTS = { baseline: ["pass", "fail"], canary: ["pass", "fail"] 
  */
 export function checkFile(
   tool: Tool,
-  dir: string,
+  place: Place,
   file: string,
   testCommand: string | null,
+  perTest: boolean,
 ): FileCheck {
-  const script = path.join(pluginRoot(), "src", "lib", "metrics", "overlay-check.py");
-  const run = runToolPython(tool, [script, dir, file, testCommand ?? ""]);
-  const answer = run.status === 0 ? parseAnswer(run.stdout, file) : null;
-  if (answer === null) {
+  const { run, answer } = runOverlay(tool, [
+    place.root,
+    repoPath(place, file),
+    testCommand ?? "",
+    place.dir,
+    perTest ? "map" : "",
+  ]);
+  const check = parseAnswer(answer, file);
+  if (check === null) {
     throw new Error(
       `overlay check of ${file} exited ${run.status} with no verdict\n${failureTail(run)}`,
     );
   }
-  return answer;
+  return check;
 }
 
-function parseAnswer(stdout: string, file: string): FileCheck | null {
-  const last = stdout.trim().split("\n").at(-1) ?? "";
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(last);
-  } catch {
-    return null;
+/**
+ * Mutator's default test command for `file` (relative to the group) with the group dir as
+ * its root: rooted at the toplevel, mutator would find a marker above the package.
+ */
+export function defaultTestCommand(tool: Tool, place: Place, file: string): string {
+  const { run, answer } = runOverlay(tool, [
+    "default",
+    place.root,
+    repoPath(place, file),
+    place.dir,
+  ]);
+  const command = (answer as { command?: unknown } | null)?.command;
+  if (typeof command !== "string") {
+    throw new Error(
+      `the default test command of ${file} exited ${run.status} with none\n${failureTail(run)}`,
+    );
   }
-  const v = parsed as Record<string, unknown> | null;
+  return command;
+}
+
+function runOverlay(tool: Tool, args: string[]): { run: ToolRun; answer: unknown } {
+  const script = path.join(pluginRoot(), "src", "lib", "metrics", "overlay-check.py");
+  const run = runToolPython(tool, [script, ...args]);
+  if (run.status !== 0) return { run, answer: null };
+  try {
+    return { run, answer: JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "") };
+  } catch {
+    return { run, answer: null };
+  }
+}
+
+function parseAnswer(answer: unknown, file: string): FileCheck | null {
+  const v = answer as Record<string, unknown> | null;
   if (
     v === null ||
     typeof v !== "object" ||
@@ -84,9 +119,10 @@ function parseAnswer(stdout: string, file: string): FileCheck | null {
 
 function parseTests(value: unknown): MutantTests | null {
   const t = value as Record<string, unknown> | null | undefined;
-  if (typeof t?.why === "string") return { kind: "whole", why: t.why };
+  const note = typeof t?.note === "string" ? t.note : null;
+  if (typeof t?.why === "string") return { kind: "whole", why: t.why, note };
   if (typeof t?.command === "string" && Array.isArray(t.files)) {
-    return { kind: "covering", command: t.command, files: t.files.length };
+    return { kind: "covering", command: t.command, files: t.files.length, note };
   }
   return null;
 }

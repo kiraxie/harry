@@ -18,10 +18,12 @@ import {
   coveragePlan,
   type Group,
   groupFiles,
+  groupTestCommand,
   repoPath,
   runCoverage,
   type TestPlan,
   testPlan,
+  withOwnLcov,
 } from "../lib/metrics/groups.ts";
 import { withArtifactGuard } from "../lib/metrics/guard.ts";
 import { Interrupted, rethrowInterrupt } from "../lib/metrics/interrupt.ts";
@@ -36,6 +38,7 @@ import {
 } from "../lib/metrics/mutator.ts";
 import {
   checkFile,
+  defaultTestCommand,
   type MutantTests,
   type NotMeasured,
   OVERLAY_CHECK_RUNS,
@@ -337,18 +340,15 @@ function survivorLines(group: Group, outcomes: Outcome[]): string {
 /** Every site in every tracked file, with today's default test command. */
 function auditMutator(root: string, groups: Group[], tool: Tool, coverageOf: CoverageOf): string {
   return eachGroup("mutator", groups, tool, coverageOf, (group, coverage) => {
-    const plan = testPlan(root, group, null);
-    if ("skip" in plan) return untestedText(plan.skip);
-    const outcomes = runMutator(
-      tool,
-      path.join(root, group.dir),
-      group.files,
-      coverage.kind === "ready",
-      {
-        testCommand: plan.command,
+    const command = testCommandOf(tool, root, group, testPlan(root, group, null));
+    if ("skip" in command) return untestedText(command.skip);
+    const ready = coverage.kind === "ready";
+    const outcomes = withOwnLcov(root, group, ready, () =>
+      runMutator(tool, { root, dir: group.dir }, group.files, ready, {
+        testCommand: command.run,
         lines: null,
         maxWorkers: null,
-      },
+      }),
     );
     return survivorLines(group, outcomes);
   }).text;
@@ -409,22 +409,52 @@ function testPlans(root: string, groups: Group[], override: string | null): Plan
   return (group) => plans.get(group) as TestPlan;
 }
 
-function refuseUntested(planOf: PlanOf): Refuse<Unmeasured> {
+function refuseUntested(planOf: (group: Group) => TestPlan | GroupCommand): Refuse<Unmeasured> {
   return (group, file) => {
     const plan = planOf(group);
     return "skip" in plan ? { file, kind: "untested", why: plan.skip } : null;
   };
 }
 
-function testCommandText(plan: TestPlan): string {
-  if ("skip" in plan) return "none";
-  return plan.command === null ? "mutator's default for the language" : `\`${plan.command}\``;
+function testCommandText(command: GroupCommand): string {
+  if ("skip" in command) return "none";
+  return command.shown === null ? "mutator's default for the language" : `\`${command.shown}\``;
 }
 
 function mutantTestsText(t: MutantTests): string {
+  const map = t.note === null ? "" : ` (the canary's list: ${t.note})`;
   return t.kind === "covering"
-    ? `${count(t.files, "covering test file")}, then the whole suite to confirm a survivor`
-    : `the whole suite: ${t.why}`;
+    ? `${count(t.files, "covering test file")}${map}, then the whole suite to confirm a survivor`
+    : `the whole suite${map}: ${t.why}`;
+}
+
+function noPerTestMap(group: Group, coverageCommand: string | null): string | null {
+  if (coverageCommand !== null) return "--coverage-command is given";
+  return group.kind !== "node" ? "not a Node group" : null;
+}
+
+interface TestCommand {
+  /** The command as the user or the default gives it, null for mutator's own default. */
+  shown: string | null;
+  /** The string the overlay check and mutator run from the worker's root. */
+  run: string | null;
+}
+
+type GroupCommand = TestCommand | { skip: string };
+
+/** A group whose default test command cannot be resolved is skipped like one with no test script. */
+function testCommandOf(tool: Tool, root: string, group: Group, plan: TestPlan): GroupCommand {
+  if ("skip" in plan) return plan;
+  let shown = plan.command;
+  if (shown === null && group.dir !== "") {
+    try {
+      shown = defaultTestCommand(tool, { root, dir: group.dir }, group.files[0] as string);
+    } catch (err) {
+      rethrowInterrupt(err);
+      return { skip: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return { shown, run: shown === null ? null : groupTestCommand(group, shown) };
 }
 
 /**
@@ -441,9 +471,17 @@ function unitMutator(
   coverageOf: CoverageOf,
 ): Report<"mutator"> {
   const planOf = testPlans(root, groups, opts.testCommand);
-  const testCommandOf = (group: Group) => {
-    const plan = planOf(group);
-    return "skip" in plan ? null : plan.command;
+  const commands = new Map<Group, GroupCommand>();
+  const commandOf = (group: Group) => {
+    const known = commands.get(group);
+    if (known !== undefined) return known;
+    const command = testCommandOf(tool, root, group, planOf(group));
+    commands.set(group, command);
+    return command;
+  };
+  const runOf = (group: Group) => {
+    const command = commandOf(group);
+    return "skip" in command ? null : command.run;
   };
   let filesFailed = 0;
   let filesNotMeasured = 0;
@@ -453,23 +491,33 @@ function unitMutator(
     groups,
     changed,
     opts.maxMutants,
-    refuseUntested(planOf),
-    (group, file) => checkFile(tool, path.join(root, group.dir), file, testCommandOf(group)),
+    refuseUntested(commandOf),
+    (group, file) =>
+      checkFile(
+        tool,
+        { root, dir: group.dir },
+        file,
+        runOf(group),
+        noPerTestMap(group, opts.coverageCommand) === null,
+      ),
   );
   const parts = groups.map((group) => {
     const coverage = coverageOf(group);
     const sel = selection.get(group) as Walk<Unmeasured, MutantTests>;
-    const testCommand = testCommandOf(group);
-    const runs = runSelected(
-      tool,
-      path.join(root, group.dir),
-      sel.selected,
-      coverage.kind === "ready",
-      (file) => {
-        const t = sel.passed.get(file);
-        return t?.kind === "covering" ? t.command : testCommand;
-      },
-      opts.maxWorkers,
+    const testCommand = runOf(group);
+    const ready = coverage.kind === "ready";
+    const runs = withOwnLcov(root, group, ready, () =>
+      runSelected(
+        tool,
+        { root, dir: group.dir },
+        sel.selected,
+        ready,
+        (file) => {
+          const t = sel.passed.get(file);
+          return t?.kind === "covering" ? t.command : testCommand;
+        },
+        opts.maxWorkers,
+      ),
     );
     const outcomes = runs.flatMap((r) => ("outcomes" in r ? r.outcomes : []));
     const failures = runs.filter((r) => "failed" in r);
@@ -482,12 +530,17 @@ function unitMutator(
         : [];
     });
     const facts = [
-      `Test command: ${testCommandText(planOf(group))} · Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
+      `Test command: ${testCommandText(commandOf(group))} · Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
       `Sites on changed lines: ${sel.sites.length} · run: ${outcomes.length} · not run (uncovered): ${uncovered}${failedSites > 0 ? ` · failed: ${failedSites}` : ""} · not measured: ${sel.unmeasured.length} · not selected (--max-mutants): ${sel.notSelected.length}`,
       "",
       survivorLines(group, outcomes),
     ];
-    if (ranTests.length > 0) facts.push("", "Tests per mutant:", ...ranTests);
+    if (ranTests.length > 0) {
+      const off = noPerTestMap(group, opts.coverageCommand);
+      facts.push("", "Tests per mutant:", ...ranTests);
+      if (off !== null)
+        facts.push(`No per-test coverage map: ${off}, so covering lists are the canary's.`);
+    }
     if (failures.length > 0) {
       facts.push(
         "",
@@ -599,7 +652,7 @@ function runPlan(cwd: string, baseRef: string, opts: UnitOptions): void {
   const cores = mutatorCores();
   let estimate: string;
   const lines = [
-    `Mutation sites per group and file, before coverage (a run skips uncovered lines): on changed lines,${opts.maxMutants === null ? "" : " selected by the cap,"} and the workers and rounds they take; each handed file adds ${count(OVERLAY_CHECK_RUNS, "check run")} at most, mutator's worker checked before mutator runs:`,
+    `Mutation sites per group and file, before coverage (a run skips uncovered lines): on changed lines,${opts.maxMutants === null ? "" : " selected by the cap,"} and the workers and rounds they take; each handed file adds ${count(OVERLAY_CHECK_RUNS, "check run")} at most, mutator's worker checked before mutator runs, plus the per-test runs a group's line names:`,
   ];
   if (isMissing(mutator)) {
     lines.push(`- mutator ${mutator.missing}`);
@@ -644,8 +697,12 @@ function runPlan(cwd: string, baseRef: string, opts: UnitOptions): void {
       checkRuns += groupChecks;
       const plan = planOf(group);
       const untested = "skip" in plan ? `, ${untestedText(plan.skip)}` : "";
+      const perTest =
+        sel.passed.size > 0 && noPerTestMap(group, opts.coverageCommand) === null
+          ? "; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count"
+          : "";
       lines.push(
-        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}${untested}`,
+        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}${untested}${perTest}`,
       );
       for (const f of files) {
         const own = sel.sites.filter((s) => s.file === f.file).length;

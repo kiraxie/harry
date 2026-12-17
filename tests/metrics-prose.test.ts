@@ -32,3 +32,18 @@ test("`companion metrics --help` names every metrics flag", () => {
   );
   assert.deepEqual(missing, [], "add these flags to printUsage in src/companion.ts");
 });
+
+test("`companion metrics --help` says the per-test map's runs are left out of Estimate:", () => {
+  const cli = path.join(repoRoot, "src/companion.ts");
+  const help = execFileSync(process.execPath, [cli, "metrics", "--help"], {
+    encoding: "utf8",
+  }).replace(/\s+/g, " ");
+  assert.match(
+    help,
+    /NODE_V8_COVERAGE, and those that ran none of the file's functions are dropped, unless none ran one or a run fails, prints no test count or runs no fewer tests than the whole suite, which stops the runs/,
+  );
+  assert.match(
+    help,
+    /in a Node group with no --coverage-command the check also runs each test file the broken file fails once alone, and Estimate: does not count those runs/,
+  );
+});

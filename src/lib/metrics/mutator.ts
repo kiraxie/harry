@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { parseEdn } from "./edn.ts";
+import { groupPath, repoPath } from "./groups.ts";
 import { rethrowInterrupt } from "./interrupt.ts";
 import { byPath } from "./scope.ts";
 import { failureTail, runTool, type Tool } from "./tools.ts";
@@ -92,17 +93,24 @@ function parseScan(stdout: string, files: string[], tail: string): Site[] {
   return sites;
 }
 
+export interface Place {
+  root: string;
+  dir: string;
+}
+
 /**
- * Lists the mutation sites in `files` (relative to `dir`) on `lines`, running no
+ * Lists the mutation sites in `files` (relative to the group) on `lines`, running no
  * test. A symlink is not handed: it has no sites of its own, and mutator reports
  * its target's path.
  */
-function scanSites(tool: Tool, dir: string, handed: string[], lines: number[]): Site[] {
-  const files = handed.filter((f) => !lstatSync(path.join(dir, f)).isSymbolicLink());
+function scanSites(tool: Tool, place: Place, handed: string[], lines: number[]): Site[] {
+  const files = handed
+    .map((f) => repoPath(place, f))
+    .filter((f) => !lstatSync(path.join(place.root, f)).isSymbolicLink());
   if (files.length === 0 || lines.length === 0) return [];
   const run = runTool(tool, [
     "--root",
-    dir,
+    place.root,
     "--scan",
     "--no-coverage",
     "--lines",
@@ -110,33 +118,37 @@ function scanSites(tool: Tool, dir: string, handed: string[], lines: number[]): 
     ...files,
   ]);
   if (run.status !== 0) throw new Error(`mutator --scan exited ${run.status}\n${failureTail(run)}`);
-  return parseScan(run.stdout, files, failureTail(run));
+  return parseScan(run.stdout, files, failureTail(run)).map((s) => ({
+    ...s,
+    file: groupPath(place, s.file),
+  }));
 }
 
 /**
- * Runs mutator over `files` (relative to `dir`) and returns every outcome its
- * snapshots record for them. Coverage comes from the report already on disk,
- * never from mutator's own coverage run, which installs packages.
+ * Runs mutator over `files` (relative to the group) and returns every outcome its
+ * snapshots record for them, by group-relative file. Coverage comes from the report
+ * already on disk, never from mutator's own coverage run, which installs packages.
  */
 export function runMutator(
   tool: Tool,
-  dir: string,
+  place: Place,
   files: string[],
   coverage: boolean,
   opts: MutatorRun,
 ): Outcome[] {
-  const args = ["--root", dir, coverage ? "--use-existing-coverage" : "--no-coverage"];
+  const args = ["--root", place.root, coverage ? "--use-existing-coverage" : "--no-coverage"];
   if (opts.testCommand !== null) args.push("--test-command", opts.testCommand);
   if (opts.lines !== null) args.push("--lines", opts.lines.join(","));
   if (opts.maxWorkers !== null) args.push("--max-workers", String(opts.maxWorkers));
-  const run = runTool(tool, [...args, ...files]);
+  const repoFiles = files.map((f) => repoPath(place, f));
+  const run = runTool(tool, [...args, ...repoFiles]);
   if (run.status === 2) throw new Error(`baseline tests fail\n${failureTail(run)}`);
   if (run.status !== 0 && run.status !== 3) {
     throw new Error(`mutator exited ${run.status}\n${failureTail(run)}`);
   }
-  const wanted = new Set(files);
+  const wanted = new Set(repoFiles);
   const outcomes: Outcome[] = [];
-  for (const snap of snapshots(dir)) {
+  for (const snap of snapshots(place.root)) {
     const data = parseEdn(readFileSync(snap, "utf8")) as { outcomes?: Record<string, string> };
     for (const [id, outcome] of Object.entries(data.outcomes ?? {})) {
       const [file, , form, start, , original, mutant] = JSON.parse(id) as [
@@ -150,8 +162,8 @@ export function runMutator(
       ];
       if (!wanted.has(file)) continue;
       outcomes.push({
-        file,
-        line: lineAt(dir, file, start),
+        file: groupPath(place, file),
+        line: lineAt(place.root, file, start),
         original,
         mutant,
         form,
@@ -170,19 +182,19 @@ export function renderSurvivor(s: Outcome, where: string): string {
 }
 
 /**
- * The sites on the lines each file in `changedByFile` (relative to `dir`) changed.
+ * The sites on the lines each file in `changedByFile` (relative to the group) changed.
  * Mutator takes one `--lines` set for every handed file, so the scan hands the
  * union and only each file's own changed lines are kept.
  */
 export function scanChanged(
   tool: Tool,
-  dir: string,
+  place: Place,
   changedByFile: Map<string, Set<number>>,
 ): Site[] {
   const files = [...changedByFile].filter(([, lines]) => lines.size > 0).map(([f]) => f);
   const on = (file: string) => changedByFile.get(file) ?? new Set<number>();
   const lines = [...new Set(files.flatMap((f) => [...on(f)]))].sort((a, b) => a - b);
-  return scanSites(tool, dir, files, lines).filter((s) => on(s.file).has(s.line));
+  return scanSites(tool, place, files, lines).filter((s) => on(s.file).has(s.line));
 }
 
 function sitesByFile(sites: Site[]): Map<string, Site[]> {
@@ -206,7 +218,7 @@ export type FileRun = { file: string; sites: number } & (
  */
 export function runSelected(
   tool: Tool,
-  dir: string,
+  place: Place,
   selected: Site[],
   coverage: boolean,
   testCommandOf: (file: string) => string | null,
@@ -218,7 +230,7 @@ export function runSelected(
     const ran = { file, sites: sites.length };
     try {
       const opts = { testCommand, lines, maxWorkers };
-      return { ...ran, outcomes: runMutator(tool, dir, [file], coverage, opts) };
+      return { ...ran, outcomes: runMutator(tool, place, [file], coverage, opts) };
     } catch (err) {
       rethrowInterrupt(err);
       return { ...ran, failed: (err as Error).message.trim() };
@@ -244,7 +256,8 @@ function fileCost(sites: number, maxWorkers: number | null, cores: number): File
  * The overlay check (src/lib/metrics/overlay-check.py) builds and runs a worker with
  * mutator's own internals: `ensure_crapper` (crapper_link.py); `CommandResult`, `CommandRunner`,
  * `display_command` and `test_plan` (runner.py); `create_workers`, `delete_tree`, `mapped_cwd` and
- * `new_run_dir` (workers.py). A test holds the mutator pin to this commit, so a pin
+ * `new_run_dir` (workers.py). `groupTestCommand` (groups.ts) copies the PYTHONPATH entries
+ * `_prefer_worker_sources` (runner.py) gives a command's cwd. A test holds the mutator pin to this commit, so a pin
  * bump re-reads them all.
  */
 export const SCHEDULE_READ_AT = "a5a0cb803b66e0cdb8bf471b3b08af701d424a41";

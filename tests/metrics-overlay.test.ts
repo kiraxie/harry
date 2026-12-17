@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -72,6 +72,109 @@ test("a file with a covering list runs its mutants on it, the next one on the wh
   assert.match(mutator, /src\/b\.ts:1 `>` → `>=`/, mutator);
 });
 
+test("a covering list the per-test map could not narrow says why beside its count", () => {
+  const repo = makeRepo(
+    { "package.json": PKG },
+    { "src/a.ts": "export const a = 1 > 0; // mut > >= survived // overlay covering-note\n" },
+  );
+  const home = mutatorHome();
+
+  const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+  assert.equal(run.status, 0, run.stderr);
+  const mutator = toolSection(run.facts, "mutator");
+  assert.match(
+    mutator,
+    /^- src\/a\.ts: 2 covering test files \(the canary's list: no covering test file ran a function of it\), then the whole suite to confirm a survivor$/m,
+    mutator,
+  );
+  assert.doesNotMatch(mutator, /No per-test coverage map/, mutator);
+});
+
+test("a whole-suite fallback after the per-test map could not narrow says both why, on its first line", () => {
+  const repo = makeRepo(
+    { "package.json": PKG },
+    { "src/a.ts": "export const a = 1 > 0; // mut > >= survived // overlay whole-note\n" },
+  );
+  const home = mutatorHome();
+
+  const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+  assert.equal(run.status, 0, run.stderr);
+  const mutator = toolSection(run.facts, "mutator");
+  assert.match(
+    mutator,
+    /^- src\/a\.ts: the whole suite \(the canary's list: no covering test file ran a function of it\): no test file was named:$/m,
+    mutator,
+  );
+});
+
+test("with --coverage-command the overlay check builds no per-test map, and the facts say so once", () => {
+  const repo = makeRepo(
+    { "package.json": PKG },
+    { "src/a.ts": "export const a = 1 > 0; // mut > >= survived // overlay covering\n" },
+  );
+  const home = mutatorHome();
+
+  const run = runMetrics(repo, home, {
+    binDir: fakeBin(),
+    extra: ["--coverage-command", "npm test"],
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(
+    overlayChecks(home).map((args) => args.at(-1)),
+    [""],
+  );
+  const mutator = toolSection(run.facts, "mutator");
+  assert.equal(
+    mutator.match(
+      /^No per-test coverage map: --coverage-command is given, so covering lists are the canary's\.$/gm,
+    )?.length,
+    1,
+    mutator,
+  );
+});
+
+test("a group that is not Node gets no per-test map, and the facts say so once", () => {
+  const repo = makeRepo(
+    { "pyproject.toml": "[project]\nname = 'p'\n" },
+    { "src/b.py": "B = 1 > 0  # // mut > >= survived // overlay covering\n" },
+  );
+  const home = mutatorHome();
+
+  const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(
+    overlayChecks(home).map((args) => args.at(-1)),
+    [""],
+  );
+  const mutator = toolSection(run.facts, "mutator");
+  assert.equal(
+    mutator.match(
+      /^No per-test coverage map: not a Node group, so covering lists are the canary's\.$/gm,
+    )?.length,
+    1,
+    mutator,
+  );
+});
+
+test("a group none of whose files ran a mutant has no tests-per-mutant facts, the missing map included", () => {
+  const repo = makeRepo(
+    { "pyproject.toml": "[project]\nname = 'p'\n" },
+    { "src/b.py": "B = 1 > 0  # // mut > >= survived // overlay baseline-fail\n" },
+  );
+  const home = mutatorHome();
+
+  const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+  assert.equal(run.status, 0, run.stderr);
+  const mutator = toolSection(run.facts, "mutator");
+  assert.match(mutator, /not measured/, mutator);
+  assert.doesNotMatch(mutator, /Tests per mutant:|No per-test coverage map/, mutator);
+});
+
 /** `src/a.ts` passes the overlay check; `src/b.ts` carries `mark`. Both change line 1. */
 function overlayRepo(mark: string): string {
   return makeRepo(
@@ -136,16 +239,21 @@ test("every handed file is checked in mutator's worker with the command mutator 
   const run = runMetrics(repo, home, { binDir: fakeBin() });
 
   assert.equal(run.status, 0, run.stderr);
-  // By real path: in mutator's worker overlay this test and the CLI it spawns can reach
-  // the script by different paths, one through a symlinked dir.
-  const script = realpathSync(
-    path.resolve(import.meta.dirname, "../src/lib/metrics/overlay-check.py"),
+  const checks = overlayChecks(home);
+  for (const [script] of checks) {
+    assert.ok(
+      path.isAbsolute(script) && script.endsWith("/src/lib/metrics/overlay-check.py"),
+      script,
+    );
+    assert.ok(existsSync(script), script);
+  }
+  assert.deepEqual(
+    checks.map(([, ...rest]) => rest),
+    [
+      [repo, "src/a.ts", "npm test", "", "map"],
+      [repo, "src/b.ts", "npm test", "", "map"],
+    ],
   );
-  const checks = overlayChecks(home).map(([s, ...rest]) => [realpathSync(s), ...rest]);
-  assert.deepEqual(checks, [
-    [script, repo, "src/a.ts", "npm test"],
-    [script, repo, "src/b.ts", "npm test"],
-  ]);
   assert.deepEqual(mutatedFiles(home), [["src/a.ts"], ["src/b.ts"]]);
   assert.doesNotMatch(toolSection(run.facts, "mutator"), /Not measured/);
 });
@@ -270,10 +378,10 @@ test("two groups' files at the same group-relative path are each checked and rep
 
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(
-    overlayChecks(home).map((args) => [path.relative(repo, args[1]), args[2]]),
+    overlayChecks(home).map((args) => [args[1], args[2], args[4]]),
     [
-      ["packages/x", "src/index.ts"],
-      ["packages/y", "src/index.ts"],
+      [repo, "packages/x/src/index.ts", "packages/x"],
+      [repo, "packages/y/src/index.ts", "packages/y"],
     ],
   );
   const mutator = toolSection(run.facts, "mutator");
@@ -322,3 +430,27 @@ for (const name of Object.keys(BAD_ANSWERS)) {
     assert.deepEqual(mutatorRuns(home), []);
   });
 }
+
+test("a Python package whose default test command cannot be resolved is listed not measured, and the other groups keep their outcomes", () => {
+  const repo = makeRepo(
+    { "package.json": PKG, "pkg/pyproject.toml": "[project]\nname = 'p'\n" },
+    {
+      "src/a.ts": "export const a = 1 > 0; // mut > >= survived\n",
+      "pkg/src/b.py": "B = 1 > 0  # // mut > >= killed // overlay default-fail\n",
+    },
+  );
+  const home = mutatorHome();
+
+  const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.facts, /^Tools: .* · mutator ran/m, run.facts);
+  const mutator = toolSection(run.facts, "mutator");
+  assert.match(mutator, /^- src\/a\.ts:1 `>` → `>=`/m, mutator);
+  assert.match(
+    mutator,
+    /^- pkg\/src\/b\.py: not measured: the default test command of src\/b\.py exited 1 with none$/m,
+    mutator,
+  );
+  assert.match(mutator, /^ {4}Traceback: no default$/m, mutator);
+});

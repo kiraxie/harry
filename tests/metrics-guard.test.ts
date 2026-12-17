@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import {
   existsSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { type Group, withOwnLcov } from "../src/lib/metrics/groups.ts";
 import {
   argAfter,
   calls,
@@ -21,8 +24,8 @@ import {
   lastLine,
   MUTATOR_FROM_MARKERS,
   makeRepo,
+  mutatedFiles,
   mutatorHome,
-  mutatorRuns,
   PKG,
   pmCalls,
   runAudit,
@@ -394,10 +397,7 @@ test("an interrupt during one group's mutator run exits 128+signal and starts no
   assert.equal(run.status, 130, `signal ${run.signal}\n${run.stderr}`);
   assert.match(run.stderr, /interrupted/i);
   assert.equal(status(repo), before);
-  assert.deepEqual(
-    mutatorRuns(home).map((c) => path.relative(repo, argAfter(c.args, "--root") ?? "")),
-    ["packages/x"],
-  );
+  assert.deepEqual(mutatedFiles(home), [["packages/x/src/x.ts"]]);
 });
 
 test("a stdlib-named file at a Python group root shadows no tool", () => {
@@ -455,3 +455,191 @@ test("every tool start runs in its own fresh empty dir outside the checkout, gon
   for (const c of launcher) assert.notEqual(c.argv[0], "-P", c.argv.join(" "));
   for (const c of python) assert.equal(c.argv[0], "-P", c.argv.join(" "));
 });
+
+const RECORDS_LIFTED_LCOV = `if (!args.includes("--scan")) {
+  const lifted = path.join(root, "target/coverage/harry-metrics/packages/x/lcov.info");
+  fs.appendFileSync(path.join(__dirname, "lifted.txt"), fs.existsSync(lifted) ? fs.readFileSync(lifted, "utf8") : "absent\\n");
+}`;
+
+const RECORDS_VISIBLE_LCOV = `if (!args.includes("--scan")) {
+  const seen = ["target/coverage", "coverage"].flatMap((d) => {
+    const dir = path.join(root, d);
+    return fs.existsSync(dir)
+      ? fs.readdirSync(dir, { recursive: true }).filter((f) => path.basename(f) === "lcov.info").map((f) => path.join(d, f))
+      : [];
+  });
+  fs.appendFileSync(path.join(__dirname, "seen.jsonl"), JSON.stringify({ root, files: args.filter((a) => a.endsWith(".ts")), seen: seen.sort() }) + "\\n");
+}`;
+
+for (const mode of ["unit", "audit --run-tests"] as const) {
+  test(`in ${mode === "unit" ? "a unit" : "an audit --run-tests"} run each group's mutator sees only that group's lcov, and crapper never sees a lifted copy`, () => {
+    const repo = makeRepo(
+      { "package.json": PKG, "packages/x/package.json": PKG },
+      {
+        "src/index.ts": "export const r = 1; // mut 1 0 killed\n",
+        "packages/x/src/index.ts": "export const x = 1; // mut 1 0 killed\n",
+      },
+    );
+    const home = tempDir("harry-metrics-home-");
+    installCrapper(
+      home,
+      `{\nlet root = groupRoot;\nwhile (!fs.existsSync(path.join(root, ".git")) && root !== path.dirname(root)) root = path.dirname(root);\n${RECORDS_VISIBLE_LCOV}\n}`,
+    );
+    installStub(home, "mutator", `${RECORDS_VISIBLE_LCOV}\n${MUTATOR_FROM_MARKERS}`);
+    const before = status(repo);
+
+    const run =
+      mode === "unit"
+        ? runMetrics(repo, home, { binDir: fakeBin() })
+        : runAudit(repo, home, fakeBin(), ["--run-tests"]);
+
+    assert.equal(run.status, 0, run.stderr);
+    const seen = (tool: string) =>
+      readFileSync(path.join(home, `.claude/harry/tools/${tool}/seen.jsonl`), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { root: string; files: string[]; seen: string[] });
+    const mutator = seen("mutator");
+    assert.deepEqual(
+      mutator.map((r) => [r.files, r.seen]),
+      [
+        [["src/index.ts"], ["coverage/lcov.info"]],
+        [["packages/x/src/index.ts"], ["target/coverage/harry-metrics/packages/x/lcov.info"]],
+      ],
+    );
+    for (const r of seen("crapper/.venv/bin")) {
+      assert.ok(!r.seen.some((f) => f.includes("harry-metrics")), JSON.stringify(r));
+    }
+    assert.equal(status(repo), before);
+    assert.equal(existsSync(path.join(repo, "target/coverage/harry-metrics")), false);
+  });
+}
+
+function filesUnder(root: string): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((f) => statSync(path.join(root, f)).isFile())
+      .sort()
+      .map((f) => [f, readFileSync(path.join(root, f), "utf8")]),
+  );
+}
+
+function ownLcovRoot(): string {
+  const root = tempDir("harry-own-lcov-");
+  write(root, "coverage/lcov.info", "SF:src/index.ts\nDA:1,1\nend_of_record\n");
+  write(root, "target/coverage/unit/lcov.info", "SF:src/other.ts\nDA:2,0\nend_of_record\n");
+  write(root, "target/keep.txt", "build output\n");
+  write(root, "packages/x/coverage/lcov.info", "SF:src/x.ts\nDA:1,1\nend_of_record\n");
+  return root;
+}
+
+const OWN_LCOV_PKG: Group = { dir: "packages/x", kind: "node", files: ["src/x.ts"] };
+
+const visibleLcov = (root: string) =>
+  Object.keys(filesUnder(root)).filter(
+    (f) =>
+      path.basename(f) === "lcov.info" &&
+      (f.startsWith("coverage/") || f.startsWith("target/coverage/")),
+  );
+
+for (const ending of ["returns", "throws", "deletes the emptied coverage dir"] as const) {
+  test(`withOwnLcov shows a package group only its own lcov, and when its run ${ending} the root is file for file as it was`, () => {
+    const root = ownLcovRoot();
+    const before = filesUnder(root);
+    let seen: string[] = [];
+    let lifted = "";
+    const run = () => {
+      seen = visibleLcov(root);
+      lifted = readFileSync(
+        path.join(root, "target/coverage/harry-metrics/packages/x/lcov.info"),
+        "utf8",
+      );
+      if (ending === "deletes the emptied coverage dir")
+        rmSync(path.join(root, "coverage"), { recursive: true });
+      if (ending === "throws") throw new Error("boom");
+      return 7;
+    };
+
+    if (ending === "throws")
+      assert.throws(() => withOwnLcov(root, OWN_LCOV_PKG, true, run), /boom/);
+    else assert.equal(withOwnLcov(root, OWN_LCOV_PKG, true, run), 7);
+
+    assert.deepEqual(seen, ["target/coverage/harry-metrics/packages/x/lcov.info"]);
+    assert.equal(lifted, `SF:${path.join(root, "packages/x/src/x.ts")}\nDA:1,1\nend_of_record\n`);
+    assert.deepEqual(filesUnder(root), before);
+    assert.equal(existsSync(path.join(root, ".metrics/lcov-aside")), false);
+  });
+}
+
+test("withOwnLcov shows an uncovered package group no lcov, and leaves the root as it was", () => {
+  const root = ownLcovRoot();
+  const before = filesUnder(root);
+  let seen = ["fn never ran"];
+
+  withOwnLcov(root, OWN_LCOV_PKG, false, () => {
+    seen = visibleLcov(root);
+  });
+
+  assert.deepEqual(seen, []);
+  assert.deepEqual(filesUnder(root), before);
+});
+
+test("a move-aside dir an earlier killed run left is as it was after the next run, which exits 0", () => {
+  const repo = makeRepo(
+    { "package.json": PKG, "packages/x/package.json": PKG },
+    {
+      "src/index.ts": "export const r = 1; // mut 1 0 killed\n",
+      "packages/x/src/index.ts": "export const x = 1; // mut 1 0 killed\n",
+    },
+  );
+  write(repo, ".metrics/lcov-aside/0", "stale\n");
+  const home = tempDir("harry-metrics-home-");
+  installCrapper(home);
+  installStub(home, "mutator", MUTATOR_FROM_MARKERS);
+  const before = status(repo);
+
+  const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+  assert.equal(run.status, 0, `${run.stderr}\n${run.facts}`);
+  assert.equal(status(repo), before);
+  assert.equal(readFileSync(path.join(repo, ".metrics/lcov-aside/0"), "utf8"), "stale\n");
+});
+
+for (const ending of ["completes", "is interrupted"] as const) {
+  test(`a run that ${ending} hands mutator the package's lcov at the repo root with absolute paths, then leaves no copy and git status as it was`, () => {
+    const interrupt = ending === "is interrupted" ? " // mutator interrupt" : "";
+    const repo = makeRepo(
+      { "packages/x/package.json": PKG },
+      { "packages/x/src/x.ts": `export const x = 1; // mut 1 0 killed${interrupt}\n` },
+    );
+    write(repo, "target/coverage/mine/lcov.info", "SF:mine.ts\nend_of_record\n");
+    const home = tempDir("harry-metrics-home-");
+    installCrapper(home);
+    installStub(home, "mutator", `${RECORDS_LIFTED_LCOV}\n${MUTATOR_FROM_MARKERS}`);
+    const before = status(repo);
+
+    const run = runMetrics(repo, home, {
+      binDir: fakeBin(),
+      detached: true,
+      extra: [
+        "--only",
+        "packages/x",
+        "--coverage-command",
+        "mkdir -p coverage && printf 'SF:src/x.ts\\nDA:1,1\\nend_of_record\\n' > coverage/lcov.info",
+      ],
+    });
+
+    assert.equal(run.status, interrupt ? 130 : 0, run.stderr);
+    const lifted = path.join(home, ".claude/harry/tools/mutator/lifted.txt");
+    assert.equal(
+      readFileSync(lifted, "utf8"),
+      `SF:${path.join(repo, "packages/x/src/x.ts")}\nDA:1,1\nend_of_record\n`,
+    );
+    assert.equal(status(repo), before);
+    assert.equal(existsSync(path.join(repo, "target/coverage/harry-metrics")), false);
+    assert.equal(
+      readFileSync(path.join(repo, "target/coverage/mine/lcov.info"), "utf8"),
+      "SF:mine.ts\nend_of_record\n",
+    );
+  });
+}

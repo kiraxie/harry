@@ -56,10 +56,10 @@ var import_node_fs4 = require("node:fs");
 // scripts/lib/path-search.mjs
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = require("node:path");
-function isExecutableFile(path11) {
+function isExecutableFile(path10) {
   try {
-    if (!(0, import_node_fs2.statSync)(path11).isFile()) return false;
-    (0, import_node_fs2.accessSync)(path11, import_node_fs2.constants.X_OK);
+    if (!(0, import_node_fs2.statSync)(path10).isFile()) return false;
+    (0, import_node_fs2.accessSync)(path10, import_node_fs2.constants.X_OK);
     return true;
   } catch {
     return false;
@@ -129,10 +129,10 @@ function pruneRunFiles(dir, prefix, maxAgeMs, now = Date.now()) {
   }
   for (const name of names) {
     if (!runFile.test(name)) continue;
-    const path11 = (0, import_node_path3.join)(dir, name);
+    const path10 = (0, import_node_path3.join)(dir, name);
     try {
-      const st = (0, import_node_fs3.lstatSync)(path11);
-      if (st.isFile() && now - st.mtimeMs > maxAgeMs) (0, import_node_fs3.rmSync)(path11);
+      const st = (0, import_node_fs3.lstatSync)(path10);
+      if (st.isFile() && now - st.mtimeMs > maxAgeMs) (0, import_node_fs3.rmSync)(path10);
     } catch {
     }
   }
@@ -168,7 +168,7 @@ function spawnCodex(args, options) {
   if (command === null) {
     return Promise.resolve({ status: null, signal: null, error: codexNotFound("spawn codex") });
   }
-  return new Promise((resolve4) => {
+  return new Promise((resolve5) => {
     let child;
     const forward = (signal) => {
       try {
@@ -206,7 +206,7 @@ function spawnCodex(args, options) {
     child.stdin?.end(options.input);
     child.on("close", (code, signal) => {
       stopForwarding();
-      resolve4({
+      resolve5({
         status: spawnError ? null : code,
         signal,
         error: spawnError ?? stdinError
@@ -647,9 +647,9 @@ function runItemRows(cwd) {
 }
 
 // src/commands/metrics.ts
-var import_node_fs17 = require("node:fs");
+var import_node_fs16 = require("node:fs");
 var import_node_os8 = __toESM(require("node:os"), 1);
-var import_node_path20 = __toESM(require("node:path"), 1);
+var import_node_path19 = __toESM(require("node:path"), 1);
 
 // src/lib/metrics/crapper.ts
 var import_node_fs11 = require("node:fs");
@@ -1235,13 +1235,27 @@ function groupFiles(root, files) {
     const dir = groupDir(root, rel, kind);
     const key2 = `${kind}\0${dir}`;
     const group = groups.get(key2) ?? { dir, kind, files: [] };
-    group.files.push(dir === "" ? rel : import_node_path14.default.posix.relative(dir, rel));
+    group.files.push(groupPath({ dir }, rel));
     groups.set(key2, group);
   }
   return [...groups.values()].sort((a, b) => byPath(repoPath(a, ""), repoPath(b, "")));
 }
 function repoPath(group, file) {
   return group.dir === "" ? file : `${group.dir}/${file}`;
+}
+function groupPath(group, file) {
+  return group.dir === "" ? file : import_node_path14.default.posix.relative(group.dir, file);
+}
+function shellQuote(text) {
+  return `'${text.replaceAll("'", `'\\''`)}'`;
+}
+function groupTestCommand(group, command) {
+  if (group.dir === "") return command;
+  const sources = group.kind === "python" ? (
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion, not a template
+    'export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}" && '
+  ) : "";
+  return `cd ${shellQuote(group.dir)} && ${sources}${command}`;
 }
 function packageManager(root) {
   if ((0, import_node_fs13.existsSync)(import_node_path14.default.join(root, "pnpm-lock.yaml"))) return "pnpm";
@@ -1367,13 +1381,52 @@ function coveragePlan(root, group, override) {
   return "skip" in own ? own : { steps: own.steps, label: own.steps.map((s) => s.label).join(" && ") };
 }
 function findLcov(dir) {
-  if (!(0, import_node_fs13.existsSync)(dir)) return false;
-  return (0, import_node_fs13.readdirSync)(dir, { recursive: true, encoding: "utf8" }).some(
-    (f) => import_node_path14.default.basename(f) === "lcov.info"
-  );
+  if (!(0, import_node_fs13.existsSync)(dir)) return [];
+  return (0, import_node_fs13.readdirSync)(dir, { recursive: true, encoding: "utf8" }).filter((f) => import_node_path14.default.basename(f) === "lcov.info").map((f) => import_node_path14.default.join(dir, f));
+}
+function lcovReports(groupDir2) {
+  return [
+    ...findLcov(import_node_path14.default.join(groupDir2, "target", "coverage")),
+    ...findLcov(import_node_path14.default.join(groupDir2, "coverage"))
+  ];
 }
 function hasLcovReport(groupDir2) {
-  return findLcov(import_node_path14.default.join(groupDir2, "target", "coverage")) || findLcov(import_node_path14.default.join(groupDir2, "coverage"));
+  return lcovReports(groupDir2).length > 0;
+}
+function withOwnLcov(root, group, covered, fn) {
+  if (group.dir === "") return fn();
+  const aside = import_node_path14.default.join(root, ".metrics", "lcov-aside");
+  const moved = [];
+  try {
+    for (const report of lcovReports(root)) {
+      const to = import_node_path14.default.join(aside, String(moved.length));
+      (0, import_node_fs13.mkdirSync)(aside, { recursive: true });
+      (0, import_node_fs13.renameSync)(report, to);
+      moved.push([report, to]);
+    }
+    if (covered) liftLcov(root, group);
+    return fn();
+  } finally {
+    (0, import_node_fs13.rmSync)(import_node_path14.default.join(root, LIFTED), { recursive: true, force: true });
+    for (const [report, to] of moved) {
+      (0, import_node_fs13.mkdirSync)(import_node_path14.default.dirname(report), { recursive: true });
+      (0, import_node_fs13.renameSync)(to, report);
+    }
+    (0, import_node_fs13.rmSync)(aside, { recursive: true, force: true });
+  }
+}
+var LIFTED = import_node_path14.default.join("target", "coverage", "harry-metrics");
+function liftLcov(root, group) {
+  const groupDir2 = import_node_path14.default.join(root, group.dir);
+  const text = lcovReports(groupDir2).map(
+    (f) => (0, import_node_fs13.readFileSync)(f, "utf8").replace(
+      /^SF:(.*)$/gm,
+      (_, sf) => `SF:${import_node_path14.default.resolve(groupDir2, sf)}`
+    )
+  ).join("\n");
+  const to = import_node_path14.default.join(root, LIFTED, group.dir, "lcov.info");
+  (0, import_node_fs13.mkdirSync)(import_node_path14.default.dirname(to), { recursive: true });
+  (0, import_node_fs13.writeFileSync)(to, text);
 }
 function runCoverage(groupDir2, plan) {
   for (const { argv, label } of plan.steps) {
@@ -1601,12 +1654,12 @@ ${tail}`);
   }
   return sites;
 }
-function scanSites(tool, dir, handed, lines2) {
-  const files = handed.filter((f) => !(0, import_node_fs15.lstatSync)(import_node_path16.default.join(dir, f)).isSymbolicLink());
+function scanSites(tool, place, handed, lines2) {
+  const files = handed.map((f) => repoPath(place, f)).filter((f) => !(0, import_node_fs15.lstatSync)(import_node_path16.default.join(place.root, f)).isSymbolicLink());
   if (files.length === 0 || lines2.length === 0) return [];
   const run = runTool(tool, [
     "--root",
-    dir,
+    place.root,
     "--scan",
     "--no-coverage",
     "--lines",
@@ -1615,30 +1668,34 @@ function scanSites(tool, dir, handed, lines2) {
   ]);
   if (run.status !== 0) throw new Error(`mutator --scan exited ${run.status}
 ${failureTail(run)}`);
-  return parseScan(run.stdout, files, failureTail(run));
+  return parseScan(run.stdout, files, failureTail(run)).map((s) => ({
+    ...s,
+    file: groupPath(place, s.file)
+  }));
 }
-function runMutator(tool, dir, files, coverage, opts) {
-  const args = ["--root", dir, coverage ? "--use-existing-coverage" : "--no-coverage"];
+function runMutator(tool, place, files, coverage, opts) {
+  const args = ["--root", place.root, coverage ? "--use-existing-coverage" : "--no-coverage"];
   if (opts.testCommand !== null) args.push("--test-command", opts.testCommand);
   if (opts.lines !== null) args.push("--lines", opts.lines.join(","));
   if (opts.maxWorkers !== null) args.push("--max-workers", String(opts.maxWorkers));
-  const run = runTool(tool, [...args, ...files]);
+  const repoFiles = files.map((f) => repoPath(place, f));
+  const run = runTool(tool, [...args, ...repoFiles]);
   if (run.status === 2) throw new Error(`baseline tests fail
 ${failureTail(run)}`);
   if (run.status !== 0 && run.status !== 3) {
     throw new Error(`mutator exited ${run.status}
 ${failureTail(run)}`);
   }
-  const wanted = new Set(files);
+  const wanted = new Set(repoFiles);
   const outcomes = [];
-  for (const snap of snapshots(dir)) {
+  for (const snap of snapshots(place.root)) {
     const data = parseEdn((0, import_node_fs15.readFileSync)(snap, "utf8"));
     for (const [id, outcome] of Object.entries(data.outcomes ?? {})) {
       const [file, , form, start, , original, mutant] = JSON.parse(id);
       if (!wanted.has(file)) continue;
       outcomes.push({
-        file,
-        line: lineAt(dir, file, start),
+        file: groupPath(place, file),
+        line: lineAt(place.root, file, start),
         original,
         mutant,
         form,
@@ -1653,11 +1710,11 @@ function renderSurvivor(s, where) {
   const mutation = s.mutant === "" ? `delete \`${s.original}\`` : `\`${s.original}\` \u2192 \`${s.mutant}\``;
   return `- ${where} ${mutation} in ${fn}`;
 }
-function scanChanged(tool, dir, changedByFile) {
+function scanChanged(tool, place, changedByFile) {
   const files = [...changedByFile].filter(([, lines3]) => lines3.size > 0).map(([f]) => f);
   const on = (file) => changedByFile.get(file) ?? /* @__PURE__ */ new Set();
   const lines2 = [...new Set(files.flatMap((f) => [...on(f)]))].sort((a, b) => a - b);
-  return scanSites(tool, dir, files, lines2).filter((s) => on(s.file).has(s.line));
+  return scanSites(tool, place, files, lines2).filter((s) => on(s.file).has(s.line));
 }
 function sitesByFile(sites) {
   const out = /* @__PURE__ */ new Map();
@@ -1668,14 +1725,14 @@ function sitesByFile(sites) {
   }
   return out;
 }
-function runSelected(tool, dir, selected, coverage, testCommandOf, maxWorkers) {
+function runSelected(tool, place, selected, coverage, testCommandOf2, maxWorkers) {
   return [...sitesByFile(selected)].map(([file, sites]) => {
     const lines2 = [...new Set(sites.map((s) => s.line))].sort((a, b) => a - b);
-    const testCommand = testCommandOf(file);
+    const testCommand = testCommandOf2(file);
     const ran = { file, sites: sites.length };
     try {
       const opts = { testCommand, lines: lines2, maxWorkers };
-      return { ...ran, outcomes: runMutator(tool, dir, [file], coverage, opts) };
+      return { ...ran, outcomes: runMutator(tool, place, [file], coverage, opts) };
     } catch (err) {
       rethrowInterrupt(err);
       return { ...ran, failed: err.message.trim() };
@@ -1704,36 +1761,59 @@ function runCost(selected, maxWorkers, cores) {
 var import_node_path18 = __toESM(require("node:path"), 1);
 
 // src/lib/plugin-root.ts
-var import_node_fs16 = require("node:fs");
 var import_node_path17 = require("node:path");
 function pluginRoot() {
-  return (0, import_node_path17.dirname)((0, import_node_path17.dirname)((0, import_node_fs16.realpathSync)(process.argv[1])));
+  return (0, import_node_path17.dirname)((0, import_node_path17.dirname)((0, import_node_path17.resolve)(process.argv[1])));
 }
 
 // src/lib/metrics/overlay.ts
 var OVERLAY_CHECK_RUNS = 3;
 var OVERLAY_VERDICTS = { baseline: ["pass", "fail"], canary: ["pass", "fail"] };
-function checkFile(tool, dir, file, testCommand) {
-  const script = import_node_path18.default.join(pluginRoot(), "src", "lib", "metrics", "overlay-check.py");
-  const run = runToolPython(tool, [script, dir, file, testCommand ?? ""]);
-  const answer = run.status === 0 ? parseAnswer(run.stdout, file) : null;
-  if (answer === null) {
+function checkFile(tool, place, file, testCommand, perTest) {
+  const { run, answer } = runOverlay(tool, [
+    place.root,
+    repoPath(place, file),
+    testCommand ?? "",
+    place.dir,
+    perTest ? "map" : ""
+  ]);
+  const check = parseAnswer(answer, file);
+  if (check === null) {
     throw new Error(
       `overlay check of ${file} exited ${run.status} with no verdict
 ${failureTail(run)}`
     );
   }
-  return answer;
+  return check;
 }
-function parseAnswer(stdout, file) {
-  const last = stdout.trim().split("\n").at(-1) ?? "";
-  let parsed;
-  try {
-    parsed = JSON.parse(last);
-  } catch {
-    return null;
+function defaultTestCommand(tool, place, file) {
+  const { run, answer } = runOverlay(tool, [
+    "default",
+    place.root,
+    repoPath(place, file),
+    place.dir
+  ]);
+  const command = answer?.command;
+  if (typeof command !== "string") {
+    throw new Error(
+      `the default test command of ${file} exited ${run.status} with none
+${failureTail(run)}`
+    );
   }
-  const v = parsed;
+  return command;
+}
+function runOverlay(tool, args) {
+  const script = import_node_path18.default.join(pluginRoot(), "src", "lib", "metrics", "overlay-check.py");
+  const run = runToolPython(tool, [script, ...args]);
+  if (run.status !== 0) return { run, answer: null };
+  try {
+    return { run, answer: JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "") };
+  } catch {
+    return { run, answer: null };
+  }
+}
+function parseAnswer(answer, file) {
+  const v = answer;
   if (v === null || typeof v !== "object" || !OVERLAY_VERDICTS.baseline.some((b) => b === v.baseline) || !OVERLAY_VERDICTS.canary.some((c) => c === v.canary) || typeof v.tail !== "string") {
     return null;
   }
@@ -1744,15 +1824,15 @@ function parseAnswer(stdout, file) {
 }
 function parseTests(value) {
   const t = value;
-  if (typeof t?.why === "string") return { kind: "whole", why: t.why };
+  const note = typeof t?.note === "string" ? t.note : null;
+  if (typeof t?.why === "string") return { kind: "whole", why: t.why, note };
   if (typeof t?.command === "string" && Array.isArray(t.files)) {
-    return { kind: "covering", command: t.command, files: t.files.length };
+    return { kind: "covering", command: t.command, files: t.files.length, note };
   }
   return null;
 }
 
 // src/lib/metrics/select.ts
-var import_node_path19 = __toESM(require("node:path"), 1);
 function inGroup(group, body) {
   try {
     return body();
@@ -1767,7 +1847,7 @@ function selectSites(tool, root, groups, changed, maxMutants, refuse, check) {
     const own = new Map(
       group.files.map((f) => [f, changed.get(repoPath(group, f)) ?? /* @__PURE__ */ new Set()])
     );
-    const sites = inGroup(group, () => scanChanged(tool, import_node_path19.default.join(root, group.dir), own));
+    const sites = inGroup(group, () => scanChanged(tool, { root, dir: group.dir }, own));
     return sites.map((site) => ({ group, at: repoPath(group, site.file), site }));
   });
   entries.sort((a, b) => byPath(a.at, b.at) || a.site.line - b.site.line);
@@ -1891,7 +1971,7 @@ ${text}
 function measureCoverage(root, group, override) {
   const plan = coveragePlan(root, group, override);
   if ("skip" in plan) return { kind: "none", reason: plan.skip };
-  const gap = runCoverage(import_node_path20.default.join(root, group.dir), plan);
+  const gap = runCoverage(import_node_path19.default.join(root, group.dir), plan);
   return gap === null ? { kind: "ready", command: plan.label } : { kind: "failed", command: plan.label, reason: gap };
 }
 function coverageCounts(coverages) {
@@ -1915,8 +1995,8 @@ function onlyName(dir) {
 function beforeRun(tool, root, base, groups) {
   return withSnapshot(root, base, (snap) => {
     const complexity = (group) => {
-      const dir = import_node_path20.default.join(snap, group.dir);
-      const files = group.files.filter((f) => (0, import_node_fs17.existsSync)(import_node_path20.default.join(dir, f)));
+      const dir = import_node_path19.default.join(snap, group.dir);
+      const files = group.files.filter((f) => (0, import_node_fs16.existsSync)(import_node_path19.default.join(dir, f)));
       return beforeComplexity(scoreFiles(tool, dir, files, null));
     };
     return new Map(groups.map((g) => [g, complexity(g)]));
@@ -1925,12 +2005,12 @@ function beforeRun(tool, root, base, groups) {
 function namesakes(root, group) {
   const under = repoPath(group, "");
   const own = new Set(group.files);
-  const names = new Set(group.files.map((f) => import_node_path20.default.posix.basename(f)));
-  return trackedFiles(root).filter((f) => f.startsWith(under) && names.has(import_node_path20.default.posix.basename(f))).map((f) => f.slice(under.length)).filter((f) => !own.has(f));
+  const names = new Set(group.files.map((f) => import_node_path19.default.posix.basename(f)));
+  return trackedFiles(root).filter((f) => f.startsWith(under) && names.has(import_node_path19.default.posix.basename(f))).map((f) => f.slice(under.length)).filter((f) => !own.has(f));
 }
 function scoreGroup(tool, root, group, coverage) {
   const others = coverage.kind === "ready" ? namesakes(root, group) : null;
-  return scoreFiles(tool, import_node_path20.default.join(root, group.dir), group.files, others);
+  return scoreFiles(tool, import_node_path19.default.join(root, group.dir), group.files, others);
 }
 function placeIn(group) {
   return (e) => `${repoPath(group, e.file)}:${e.start}`;
@@ -1993,8 +2073,8 @@ ${problems.join("\n")}`);
     process.exitCode = code;
   }
   facts.push(exitLine(code), "");
-  (0, import_node_fs17.mkdirSync)(import_node_path20.default.dirname(file), { recursive: true });
-  (0, import_node_fs17.writeFileSync)(file, facts.join("\n"));
+  (0, import_node_fs16.mkdirSync)(import_node_path19.default.dirname(file), { recursive: true });
+  (0, import_node_fs16.writeFileSync)(file, facts.join("\n"));
 }
 function loadTools() {
   return Object.fromEntries(TOOL_NAMES.map((n) => [n, findTool(n)]));
@@ -2010,18 +2090,18 @@ function survivorLines(group, outcomes) {
 }
 function auditMutator(root, groups, tool, coverageOf) {
   return eachGroup("mutator", groups, tool, coverageOf, (group, coverage) => {
-    const plan = testPlan(root, group, null);
-    if ("skip" in plan) return untestedText(plan.skip);
-    const outcomes = runMutator(
-      tool,
-      import_node_path20.default.join(root, group.dir),
-      group.files,
-      coverage.kind === "ready",
-      {
-        testCommand: plan.command,
+    const command = testCommandOf(tool, root, group, testPlan(root, group, null));
+    if ("skip" in command) return untestedText(command.skip);
+    const ready = coverage.kind === "ready";
+    const outcomes = withOwnLcov(
+      root,
+      group,
+      ready,
+      () => runMutator(tool, { root, dir: group.dir }, group.files, ready, {
+        testCommand: command.run,
         lines: null,
         maxWorkers: null
-      }
+      })
     );
     return survivorLines(group, outcomes);
   }).text;
@@ -2079,18 +2159,44 @@ function refuseUntested(planOf) {
     return "skip" in plan ? { file, kind: "untested", why: plan.skip } : null;
   };
 }
-function testCommandText(plan) {
-  if ("skip" in plan) return "none";
-  return plan.command === null ? "mutator's default for the language" : `\`${plan.command}\``;
+function testCommandText(command) {
+  if ("skip" in command) return "none";
+  return command.shown === null ? "mutator's default for the language" : `\`${command.shown}\``;
 }
 function mutantTestsText(t) {
-  return t.kind === "covering" ? `${count(t.files, "covering test file")}, then the whole suite to confirm a survivor` : `the whole suite: ${t.why}`;
+  const map = t.note === null ? "" : ` (the canary's list: ${t.note})`;
+  return t.kind === "covering" ? `${count(t.files, "covering test file")}${map}, then the whole suite to confirm a survivor` : `the whole suite${map}: ${t.why}`;
+}
+function noPerTestMap(group, coverageCommand) {
+  if (coverageCommand !== null) return "--coverage-command is given";
+  return group.kind !== "node" ? "not a Node group" : null;
+}
+function testCommandOf(tool, root, group, plan) {
+  if ("skip" in plan) return plan;
+  let shown = plan.command;
+  if (shown === null && group.dir !== "") {
+    try {
+      shown = defaultTestCommand(tool, { root, dir: group.dir }, group.files[0]);
+    } catch (err) {
+      rethrowInterrupt(err);
+      return { skip: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return { shown, run: shown === null ? null : groupTestCommand(group, shown) };
 }
 function unitMutator(root, groups, changed, opts, tool, coverageOf) {
   const planOf = testPlans(root, groups, opts.testCommand);
-  const testCommandOf = (group) => {
-    const plan = planOf(group);
-    return "skip" in plan ? null : plan.command;
+  const commands = /* @__PURE__ */ new Map();
+  const commandOf = (group) => {
+    const known = commands.get(group);
+    if (known !== void 0) return known;
+    const command = testCommandOf(tool, root, group, planOf(group));
+    commands.set(group, command);
+    return command;
+  };
+  const runOf = (group) => {
+    const command = commandOf(group);
+    return "skip" in command ? null : command.run;
   };
   let filesFailed = 0;
   let filesNotMeasured = 0;
@@ -2100,23 +2206,35 @@ function unitMutator(root, groups, changed, opts, tool, coverageOf) {
     groups,
     changed,
     opts.maxMutants,
-    refuseUntested(planOf),
-    (group, file) => checkFile(tool, import_node_path20.default.join(root, group.dir), file, testCommandOf(group))
+    refuseUntested(commandOf),
+    (group, file) => checkFile(
+      tool,
+      { root, dir: group.dir },
+      file,
+      runOf(group),
+      noPerTestMap(group, opts.coverageCommand) === null
+    )
   );
   const parts = groups.map((group) => {
     const coverage = coverageOf(group);
     const sel = selection.get(group);
-    const testCommand = testCommandOf(group);
-    const runs = runSelected(
-      tool,
-      import_node_path20.default.join(root, group.dir),
-      sel.selected,
-      coverage.kind === "ready",
-      (file) => {
-        const t = sel.passed.get(file);
-        return t?.kind === "covering" ? t.command : testCommand;
-      },
-      opts.maxWorkers
+    const testCommand = runOf(group);
+    const ready = coverage.kind === "ready";
+    const runs = withOwnLcov(
+      root,
+      group,
+      ready,
+      () => runSelected(
+        tool,
+        { root, dir: group.dir },
+        sel.selected,
+        ready,
+        (file) => {
+          const t = sel.passed.get(file);
+          return t?.kind === "covering" ? t.command : testCommand;
+        },
+        opts.maxWorkers
+      )
     );
     const outcomes = runs.flatMap((r) => "outcomes" in r ? r.outcomes : []);
     const failures = runs.filter((r) => "failed" in r);
@@ -2127,12 +2245,17 @@ function unitMutator(root, groups, changed, opts, tool, coverageOf) {
       return "outcomes" in r && r.outcomes.length > 0 && t !== void 0 ? fileLines(group, r.file, mutantTestsText(t)) : [];
     });
     const facts = [
-      `Test command: ${testCommandText(planOf(group))} \xB7 Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
+      `Test command: ${testCommandText(commandOf(group))} \xB7 Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
       `Sites on changed lines: ${sel.sites.length} \xB7 run: ${outcomes.length} \xB7 not run (uncovered): ${uncovered}${failedSites > 0 ? ` \xB7 failed: ${failedSites}` : ""} \xB7 not measured: ${sel.unmeasured.length} \xB7 not selected (--max-mutants): ${sel.notSelected.length}`,
       "",
       survivorLines(group, outcomes)
     ];
-    if (ranTests.length > 0) facts.push("", "Tests per mutant:", ...ranTests);
+    if (ranTests.length > 0) {
+      const off = noPerTestMap(group, opts.coverageCommand);
+      facts.push("", "Tests per mutant:", ...ranTests);
+      if (off !== null)
+        facts.push(`No per-test coverage map: ${off}, so covering lists are the canary's.`);
+    }
     if (failures.length > 0) {
       facts.push(
         "",
@@ -2191,7 +2314,7 @@ function scopeGroups(groups, opts) {
   const names = (gs) => [...new Set(gs.map((g) => onlyName(g.dir)))];
   let scoped = groups;
   if (opts.only !== null) {
-    const dir = import_node_path20.default.posix.normalize(opts.only).replace(/^\.\/|\/$/g, "");
+    const dir = import_node_path19.default.posix.normalize(opts.only).replace(/^\.\/|\/$/g, "");
     scoped = groups.filter((g) => g.dir === (dir === "." ? "" : dir));
     if (scoped.length === 0) {
       const known = names(groups);
@@ -2224,7 +2347,7 @@ function runPlan(cwd, baseRef, opts) {
   const cores = mutatorCores();
   let estimate;
   const lines2 = [
-    `Mutation sites per group and file, before coverage (a run skips uncovered lines): on changed lines,${opts.maxMutants === null ? "" : " selected by the cap,"} and the workers and rounds they take; each handed file adds ${count(OVERLAY_CHECK_RUNS, "check run")} at most, mutator's worker checked before mutator runs:`
+    `Mutation sites per group and file, before coverage (a run skips uncovered lines): on changed lines,${opts.maxMutants === null ? "" : " selected by the cap,"} and the workers and rounds they take; each handed file adds ${count(OVERLAY_CHECK_RUNS, "check run")} at most, mutator's worker checked before mutator runs, plus the per-test runs a group's line names:`
   ];
   if (isMissing(mutator)) {
     lines2.push(`- mutator ${mutator.missing}`);
@@ -2265,8 +2388,9 @@ function runPlan(cwd, baseRef, opts) {
       checkRuns += groupChecks;
       const plan = planOf(group);
       const untested = "skip" in plan ? `, ${untestedText(plan.skip)}` : "";
+      const perTest = sel.passed.size > 0 && noPerTestMap(group, opts.coverageCommand) === null ? "; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count" : "";
       lines2.push(
-        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}${untested}`
+        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}${untested}${perTest}`
       );
       for (const f of files) {
         const own = sel.sites.filter((s) => s.file === f.file).length;
@@ -2333,7 +2457,7 @@ ${DRYER_SCOPE_NOTE}` };
   ].join(" \xB7 ");
   const only = opts.only === null ? "" : ` \xB7 Only: ${opts.only}`;
   writeFacts(
-    import_node_path20.default.resolve(cwd, out),
+    import_node_path19.default.resolve(cwd, out),
     `Base: ${baseRef} (branch point ${base.slice(0, 7)}) \xB7 Head: ${head.slice(0, 7)} \xB7 Changed source files: ${changed.length}${only}
 
 ${TOOLS_LABEL} ${states}`,
@@ -2346,20 +2470,20 @@ ${TOOLS_LABEL} ${states}`,
   );
 }
 function copyFrom(dir, rel, to) {
-  (0, import_node_fs17.mkdirSync)(import_node_path20.default.dirname(to), { recursive: true });
-  (0, import_node_fs17.copyFileSync)(import_node_path20.default.join(dir, rel), to);
+  (0, import_node_fs16.mkdirSync)(import_node_path19.default.dirname(to), { recursive: true });
+  (0, import_node_fs16.copyFileSync)(import_node_path19.default.join(dir, rel), to);
 }
 async function runAudit(cwd, out, runTests) {
   const root = getRepoRoot(cwd);
   const head = headOf(root);
   const tools = loadTools();
-  const outDir = import_node_path20.default.resolve(cwd, out);
-  (0, import_node_fs17.mkdirSync)(outDir, { recursive: true });
+  const outDir = import_node_path19.default.resolve(cwd, out);
+  (0, import_node_fs16.mkdirSync)(outDir, { recursive: true });
   const dryer = attemptText(tools.dryer, (tool) => {
     const pairs = withSnapshot(root, head, (dir) => {
       const found = runDryer(tool, dir);
-      if ((0, import_node_fs17.existsSync)(import_node_path20.default.join(dir, ".metrics/dry.edn"))) {
-        copyFrom(dir, ".metrics/dry.edn", import_node_path20.default.join(outDir, "dry.edn"));
+      if ((0, import_node_fs16.existsSync)(import_node_path19.default.join(dir, ".metrics/dry.edn"))) {
+        copyFrom(dir, ".metrics/dry.edn", import_node_path19.default.join(outDir, "dry.edn"));
       }
       return found;
     });
@@ -2383,7 +2507,7 @@ ${DRYER_SCOPE_NOTE}`;
     tools.crapper,
     (tool) => withSnapshot(root, head, (dir) => {
       const entries = runCrapper(tool, dir);
-      copyFrom(dir, ".metrics/crap.edn", import_node_path20.default.join(outDir, "crap.edn"));
+      copyFrom(dir, ".metrics/crap.edn", import_node_path19.default.join(outDir, "crap.edn"));
       return renderOverBar(entries);
     })
   );
@@ -2396,7 +2520,7 @@ ${complexity}`,
   const notRun = runTests ? noSource : "skipped: runs only with --run-tests (it runs the test suite once per mutant)";
   const mutator = isMissing(tools.mutator) ? tools.mutator.missing : inCheckout?.mutator ?? notRun;
   writeFacts(
-    import_node_path20.default.join(outDir, "metrics.md"),
+    import_node_path19.default.join(outDir, "metrics.md"),
     `Audit of ${head.slice(0, 7)} (tracked files)${runTests ? " \xB7 with --run-tests" : ""}`,
     [
       section("dryer", tools.dryer, dryer),
@@ -2449,21 +2573,21 @@ async function dispatch(cwd, options) {
 }
 
 // src/commands/review.ts
-var import_node_fs19 = require("node:fs");
-var import_node_path22 = require("node:path");
-
-// src/lib/review-modes.ts
 var import_node_fs18 = require("node:fs");
 var import_node_path21 = require("node:path");
+
+// src/lib/review-modes.ts
+var import_node_fs17 = require("node:fs");
+var import_node_path20 = require("node:path");
 var PER_DIFF = [
   { file: "review-rubric.md", heading: "Review standard" },
   { file: "red-green.md", heading: "Test standard (`references/red-green.md`)" }
 ];
 function loadReference(file) {
-  const refPath = (0, import_node_path21.join)(pluginRoot(), "references", file);
+  const refPath = (0, import_node_path20.join)(pluginRoot(), "references", file);
   let text;
   try {
-    text = (0, import_node_fs18.readFileSync)(refPath, "utf8");
+    text = (0, import_node_fs17.readFileSync)(refPath, "utf8");
   } catch (err) {
     throw new Error(
       `Review reference not found at ${refPath} (${err.message}). Reinstall the harry plugin.`
@@ -2477,7 +2601,7 @@ function cutSection(file, text, title) {
   const start = lines2.indexOf(`## ${title}`);
   if (start === -1) {
     throw new Error(
-      `Review reference ${(0, import_node_path21.join)(pluginRoot(), "references", file)} has no \`## ${title}\` section. Reinstall the harry plugin.`
+      `Review reference ${(0, import_node_path20.join)(pluginRoot(), "references", file)} has no \`## ${title}\` section. Reinstall the harry plugin.`
     );
   }
   const end = lines2.findIndex((line, i) => i > start && /^#{1,2} /.test(line));
@@ -2654,7 +2778,7 @@ var REVIEW_WRITTEN = "Review written to";
 function resolveOutputDir(repoRoot) {
   const branch = getBranchOrShortSha(repoRoot);
   const local = getStoreDir(repoRoot);
-  const dir = (0, import_node_fs19.existsSync)(local) && (0, import_node_fs19.statSync)(local).isDirectory() ? unitTmpDir(local, branch) : (0, import_node_path22.join)(resolveStateDir(repoRoot), "reviews", branch);
+  const dir = (0, import_node_fs18.existsSync)(local) && (0, import_node_fs18.statSync)(local).isDirectory() ? unitTmpDir(local, branch) : (0, import_node_path21.join)(resolveStateDir(repoRoot), "reviews", branch);
   ensureDir(dir);
   return dir;
 }
@@ -2764,18 +2888,18 @@ async function runSetup(options = {}) {
 }
 
 // src/commands/store.ts
-var import_node_fs20 = require("node:fs");
-var import_node_path23 = require("node:path");
+var import_node_fs19 = require("node:fs");
+var import_node_path22 = require("node:path");
 function runStore(cwd) {
   const store = getStoreDir(cwd);
-  const index = (0, import_node_path23.join)(store, "INDEX.md");
-  const items = (0, import_node_path23.join)(store, "items");
-  const itemFiles = (0, import_node_fs20.existsSync)(items) ? (0, import_node_fs20.readdirSync)(items, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name).sort() : [];
+  const index = (0, import_node_path22.join)(store, "INDEX.md");
+  const items = (0, import_node_path22.join)(store, "items");
+  const itemFiles = (0, import_node_fs19.existsSync)(items) ? (0, import_node_fs19.readdirSync)(items, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".md")).map((entry) => entry.name).sort() : [];
   console.log(
     [
-      `store: ${store}${(0, import_node_fs20.existsSync)(store) ? "" : " (missing)"}`,
-      `index: ${(0, import_node_fs20.existsSync)(index) ? index : "missing"}`,
-      ...itemFiles.map((name) => `item: ${(0, import_node_path23.join)(items, name)}`)
+      `store: ${store}${(0, import_node_fs19.existsSync)(store) ? "" : " (missing)"}`,
+      `index: ${(0, import_node_fs19.existsSync)(index) ? index : "missing"}`,
+      ...itemFiles.map((name) => `item: ${(0, import_node_path22.join)(items, name)}`)
     ].join("\n")
   );
 }
@@ -2947,11 +3071,15 @@ function printUsage() {
       "  Each file is first checked in a worker mutator builds: a file whose tests fail",
       "  there without a mutant, or that no test sees there, is listed as not measured",
       "  and never handed to mutator. The test files that fail once the file is broken are",
-      "  the ones that cover it: when the command with them appended passes, runs fewer tests",
-      "  than the whole suite and takes at most half its time, each mutant runs them first and",
-      "  the whole suite only when they leave it alive. Otherwise its mutants run the whole",
-      "  suite; the facts file says which, per file. Failing files and test counts are read",
-      "  from node --test, vitest and pytest output.",
+      "  the ones that load it. In a Node group with no --coverage-command, each of them runs",
+      "  once more alone under NODE_V8_COVERAGE, and those that ran none of the file's functions",
+      "  are dropped, unless none ran one or a run fails, prints no test count or runs no fewer",
+      "  tests than the whole suite, which stops the runs. The rest cover it: when the command",
+      "  with them appended passes, runs fewer tests than the whole suite and takes at most",
+      "  half its time, each mutant runs them first and the whole suite only when they leave",
+      "  it alive. Otherwise its mutants run the whole suite; the facts file says which, per",
+      "  file. Failing files and test counts are read from node --test, vitest and pytest",
+      "  output.",
       "  A test that imports a file by its package name (`@scope/pkg`), not a relative path,",
       "  loads the checkout's copy and never sees its mutants: a file only such tests reach is",
       "  listed as not measured, and a mutant only they would kill can read as a survivor.",
@@ -2961,11 +3089,14 @@ function printUsage() {
       "                          averages, then an Estimate: line of coverage runs, baselines",
       "                          (one per file) and test-command rounds (a check run counts",
       "                          as one round), assuming every checked file passes the check;",
+      "                          in a Node group with no --coverage-command the check also",
+      "                          runs each test file the broken file fails once alone, and",
+      "                          Estimate: does not count those runs;",
       "                          with --max-mutants, for the sites the cap selects;",
       "                          run no test, write nothing",
       "  --only <dir>            Only the groups at this repo-relative dir ('.' is the root)",
       "  --test-command <cmd>    The shell command mutator runs for its baseline, in the group",
-      "                          dir, and for every mutant, in a linked copy of it;",
+      "                          dir, and for every mutant, in that dir of a linked copy of the repo;",
       "                          test file paths are appended to it to run those files alone",
       "  --coverage-command <cmd> Replaces the coverage run: a shell command run in the group",
       "                          dir that leaves lcov.info under target/coverage/ or coverage/",

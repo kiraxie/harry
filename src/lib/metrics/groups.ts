@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -63,15 +71,39 @@ export function groupFiles(root: string, files: string[]): Group[] {
     const dir = groupDir(root, rel, kind);
     const key = `${kind}\0${dir}`;
     const group = groups.get(key) ?? { dir, kind, files: [] };
-    group.files.push(dir === "" ? rel : path.posix.relative(dir, rel));
+    group.files.push(groupPath({ dir }, rel));
     groups.set(key, group);
   }
   // By each group's path prefix, so groups list in the order the cap reaches their files.
   return [...groups.values()].sort((a, b) => byPath(repoPath(a, ""), repoPath(b, "")));
 }
 
-export function repoPath(group: Group, file: string): string {
+export function repoPath(group: { dir: string }, file: string): string {
   return group.dir === "" ? file : `${group.dir}/${file}`;
+}
+
+export function groupPath(group: { dir: string }, file: string): string {
+  return group.dir === "" ? file : path.posix.relative(group.dir, file);
+}
+
+function shellQuote(text: string): string {
+  return `'${text.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * The string the overlay check and mutator both run from the worker's root. Mutator puts
+ * only the worker root and its `src` ahead on PYTHONPATH (`_prefer_worker_sources`, from
+ * the cwd it starts the command in), so a Python package adds its own dir and `src`, or an
+ * editable install imports the checkout's unmutated copy.
+ */
+export function groupTestCommand(group: Group, command: string): string {
+  if (group.dir === "") return command;
+  const sources =
+    group.kind === "python"
+      ? // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion, not a template
+        'export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}" && '
+      : "";
+  return `cd ${shellQuote(group.dir)} && ${sources}${command}`;
 }
 
 export type PackageManager = "pnpm" | "yarn" | "npm";
@@ -270,17 +302,71 @@ export function coveragePlan(root: string, group: Group, override: string | null
     : { steps: own.steps, label: own.steps.map((s) => s.label).join(" && ") };
 }
 
-function findLcov(dir: string): boolean {
-  if (!existsSync(dir)) return false;
-  return readdirSync(dir, { recursive: true, encoding: "utf8" }).some(
-    (f) => path.basename(f) === "lcov.info",
-  );
+function findLcov(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((f) => path.basename(f) === "lcov.info")
+    .map((f) => path.join(dir, f));
+}
+
+function lcovReports(groupDir: string): string[] {
+  return [
+    ...findLcov(path.join(groupDir, "target", "coverage")),
+    ...findLcov(path.join(groupDir, "coverage")),
+  ];
 }
 
 export function hasLcovReport(groupDir: string): boolean {
-  return (
-    findLcov(path.join(groupDir, "target", "coverage")) || findLcov(path.join(groupDir, "coverage"))
-  );
+  return lcovReports(groupDir).length > 0;
+}
+
+/**
+ * Runs `fn`, mutator's run on `group`, with mutator seeing only that group's lcov.
+ * Rooted at the git toplevel, mutator reads `<root>/target/coverage/**` and
+ * `<root>/coverage/**`, and matches a report's `SF:` by suffix, so another group's
+ * report would cover this group's like-named files. For a package group, the
+ * toplevel's reports (the root group's) go aside and, when `covered`, the group's
+ * own are copied in with absolute `SF:` paths; all is put back once `fn` ends.
+ * Crapper runs before any of this, so it never sees a copy.
+ */
+export function withOwnLcov<T>(root: string, group: Group, covered: boolean, fn: () => T): T {
+  if (group.dir === "") return fn();
+  const aside = path.join(root, ".metrics", "lcov-aside");
+  const moved: [string, string][] = [];
+  try {
+    for (const report of lcovReports(root)) {
+      const to = path.join(aside, String(moved.length));
+      mkdirSync(aside, { recursive: true });
+      renameSync(report, to);
+      moved.push([report, to]);
+    }
+    if (covered) liftLcov(root, group);
+    return fn();
+  } finally {
+    rmSync(path.join(root, LIFTED), { recursive: true, force: true });
+    for (const [report, to] of moved) {
+      mkdirSync(path.dirname(report), { recursive: true });
+      renameSync(to, report);
+    }
+    rmSync(aside, { recursive: true, force: true });
+  }
+}
+
+const LIFTED = path.join("target", "coverage", "harry-metrics");
+
+function liftLcov(root: string, group: Group): void {
+  const groupDir = path.join(root, group.dir);
+  const text = lcovReports(groupDir)
+    .map((f) =>
+      readFileSync(f, "utf8").replace(
+        /^SF:(.*)$/gm,
+        (_, sf: string) => `SF:${path.resolve(groupDir, sf)}`,
+      ),
+    )
+    .join("\n");
+  const to = path.join(root, LIFTED, group.dir, "lcov.info");
+  mkdirSync(path.dirname(to), { recursive: true });
+  writeFileSync(to, text);
 }
 
 /**

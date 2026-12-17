@@ -42,6 +42,28 @@ process.stdout.write(a + a + "Scan: 0 mutation sites in src/b.ts\\n");`,
   );
 });
 
+test("--plan names the per-test runs Estimate: leaves out only where the check builds a per-test map", () => {
+  const map = /one run alone of each test file/;
+  const node = runPlan(collisionRepo(), mutatorHome(), fakeBin());
+  const covered = runPlan(collisionRepo(), mutatorHome(), fakeBin(), [
+    "--coverage-command",
+    "npm test",
+  ]);
+  const python = runPlan(
+    makeRepo(
+      { "pyproject.toml": "[project]\nname = 'p'\n" },
+      { "src/b.py": "B = 1 > 0  # // mut > >= survived\n" },
+    ),
+    mutatorHome(),
+    fakeBin(),
+  );
+
+  for (const res of [node, covered, python]) assert.equal(res.status, 0, res.stderr);
+  assert.match(node.stdout, map, node.stdout);
+  assert.doesNotMatch(covered.stdout, map, covered.stdout);
+  assert.doesNotMatch(python.stdout, map, python.stdout);
+});
+
 test("--plan prints the changed-line sites per group, the cores and the load, running nothing and changing nothing", () => {
   const repo = collisionRepo();
   const home = mutatorHome();
@@ -53,7 +75,7 @@ test("--plan prints the changed-line sites per group, the cores and the load, ru
   assert.equal(res.status, 0, res.stderr);
   assert.match(
     res.stdout,
-    /^- \. \(node\): 2 on changed lines, 2 rounds, 6 check runs$/m,
+    /^- \. \(node\): 2 on changed lines, 2 rounds, 6 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
     res.stdout,
   );
   assert.match(
@@ -119,7 +141,7 @@ test("--plan --max-workers sets the workers and rounds it prints", () => {
   assert.equal(four.status, 0, four.stderr);
   assert.match(
     one.stdout,
-    /^- \. \(node\): 5 on changed lines, 5 rounds, 3 check runs$/m,
+    /^- \. \(node\): 5 on changed lines, 5 rounds, 3 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
     one.stdout,
   );
   assert.match(
@@ -129,7 +151,7 @@ test("--plan --max-workers sets the workers and rounds it prints", () => {
   );
   assert.match(
     four.stdout,
-    /^- \. \(node\): 5 on changed lines, 2 rounds, 3 check runs$/m,
+    /^- \. \(node\): 5 on changed lines, 2 rounds, 3 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
     four.stdout,
   );
   assert.match(
@@ -185,6 +207,11 @@ test("--plan counts no baseline for a file the cap leaves out", () => {
   assert.equal(
     lastLine(res.stdout),
     "Estimate: 2 coverage runs + 1 baseline + 4 test-command rounds (1 for mutants, 3 for overlay checks)",
+    res.stdout,
+  );
+  assert.match(
+    res.stdout,
+    /^- \. \(node\): 1 on changed lines, 0 selected \(--max-mutants 1\), 0 rounds, 0 check runs$/m,
     res.stdout,
   );
 });
@@ -324,7 +351,7 @@ test("--plan counts each file's sites on its own changed lines, never one on a l
   assert.equal(res.status, 0, res.stderr);
   assert.match(
     res.stdout,
-    /^- \. \(node\): 2 on changed lines, 2 rounds, 6 check runs$/m,
+    /^- \. \(node\): 2 on changed lines, 2 rounds, 6 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
     res.stdout,
   );
   assert.match(
@@ -351,7 +378,7 @@ test("--plan --max-mutants prints the cap's selection and the rounds it takes", 
   assert.equal(res.status, 0, res.stderr);
   assert.match(
     res.stdout,
-    /^- \. \(node\): 2 on changed lines, 1 selected \(--max-mutants 1\), 1 round, 3 check runs$/m,
+    /^- \. \(node\): 2 on changed lines, 1 selected \(--max-mutants 1\), 1 round, 3 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
     res.stdout,
   );
   assert.match(

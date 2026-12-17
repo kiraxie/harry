@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import { type Group, repoPath } from "./groups.ts";
 import { rethrowInterrupt } from "./interrupt.ts";
 import { type Site, scanChanged } from "./mutator.ts";
@@ -82,7 +80,7 @@ export function selectSites<R, P>(
     const own = new Map(
       group.files.map((f) => [f, changed.get(repoPath(group, f)) ?? new Set<number>()]),
     );
-    const sites = inGroup(group, () => scanChanged(tool, path.join(root, group.dir), own));
+    const sites = inGroup(group, () => scanChanged(tool, { root, dir: group.dir }, own));
     return sites.map((site) => ({ group, at: repoPath(group, site.file), site }));
   });
   entries.sort((a, b) => byPath(a.at, b.at) || a.site.line - b.site.line);

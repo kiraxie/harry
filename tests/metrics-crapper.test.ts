@@ -325,7 +325,7 @@ for (const c of COMPLEXITY_ONLY_CASES) {
   });
 }
 
-test("in a pnpm repo, coverage and mutator run per nearest package.json with pnpm", () => {
+test("in a pnpm repo, coverage runs in each nearest package.json dir and mutator, rooted at the repo, enters it, with pnpm", () => {
   const repo = makeRepo(
     {
       "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
@@ -363,10 +363,11 @@ test("in a pnpm repo, coverage and mutator run per nearest package.json with pnp
   const mut = mutatorRuns(home).map((c) => [
     argAfter(c.args, "--root"),
     argAfter(c.args, "--test-command"),
+    c.args.at(-1),
   ]);
   assert.deepEqual(mut, [
-    [px, "pnpm test"],
-    [py, "pnpm test"],
+    [repo, "cd 'packages/x' && pnpm test", "packages/x/src/x.ts"],
+    [repo, "cd 'packages/y' && pnpm test", "packages/y/src/y.ts"],
   ]);
 });
 

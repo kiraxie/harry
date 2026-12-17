@@ -173,8 +173,12 @@ export const BAD_ANSWERS: Record<string, string> = {
  * `// overlay interrupt` sends SIGINT to its process group, and
  * `// overlay prints <name>` exits 0 printing BAD_ANSWERS[name]; any other passes.
  * A passing file's mutants run the whole suite, or with `// overlay covering` the
- * two test files COVERING names first.
+ * two test files COVERING names first; `// overlay covering-note` adds a `note`,
+ * and `// overlay whole-note` adds one to the whole suite's `why`. Asked for a
+ * package's default test command, it prints STUB_DEFAULT_COMMAND, or with
+ * `// overlay default-fail` exits 1 printing nothing.
  */
+export const STUB_DEFAULT_COMMAND = "python -m unittest discover";
 export const COVERING = {
   files: ["tests/a.test.ts", "tests/b.test.ts"],
   command: "(npm test tests/a.test.ts tests/b.test.ts) && (npm test)",
@@ -182,6 +186,11 @@ export const COVERING = {
 const OVERLAY_FROM_MARKERS = `
 const BAD_ANSWERS = ${JSON.stringify(BAD_ANSWERS)};
 const COVERING = ${JSON.stringify(COVERING)};
+if (args[1] === "default") {
+  if (fs.readFileSync(path.resolve(args[2], args[3]), "utf8").includes("// overlay default-fail")) { process.stderr.write("Traceback: no default\\n"); process.exit(1); }
+  process.stdout.write(JSON.stringify({ command: ${JSON.stringify(STUB_DEFAULT_COMMAND)} }) + "\\n");
+  return;
+}
 const [, groupRoot, file] = args;
 const text = fs.readFileSync(path.resolve(groupRoot, file), "utf8");
 if (text.includes("// overlay interrupt")) { process.kill(0, "SIGINT"); setTimeout(() => {}, 5000); return; }
@@ -196,7 +205,13 @@ const answer = text.includes("// overlay baseline-fail")
         baseline: "pass",
         canary: "fail",
         tail: "Error: harry-overlay-canary",
-        tests: text.includes("// overlay covering") ? COVERING : { why: "no test file was named:\\nsee the log" },
+        tests: text.includes("// overlay covering-note")
+          ? { ...COVERING, note: "no covering test file ran a function of it" }
+          : text.includes("// overlay covering")
+            ? COVERING
+            : text.includes("// overlay whole-note")
+              ? { why: "no test file was named:\\nsee the log", note: "no covering test file ran a function of it" }
+              : { why: "no test file was named:\\nsee the log" },
       };
 process.stdout.write(JSON.stringify(answer) + "\\n");
 `;

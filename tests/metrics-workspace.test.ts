@@ -147,9 +147,9 @@ test("a package with no test script is measured from the nearest ancestor that h
     ]),
     [
       [repo, "pnpm test", "apps/web/src/web.ts"],
-      [at("apps/own"), "pnpm test", "src/own.ts"],
-      [at("libs"), "pnpm test", "broken/src/broken.ts"],
-      [at("libs"), "pnpm test", "core/src/core.ts"],
+      [repo, "cd 'apps/own' && pnpm test", "apps/own/src/own.ts"],
+      [repo, "cd 'libs' && pnpm test", "libs/broken/src/broken.ts"],
+      [repo, "cd 'libs' && pnpm test", "libs/core/src/core.ts"],
     ],
   );
 });
@@ -410,8 +410,8 @@ test("--test-command runs the mutants of a package with no test script", () => {
   assert.deepEqual(
     mutatorRuns(home).map((c) => [argAfter(c.args, "--test-command"), c.args.at(-1)]),
     [
-      ["make test", "src/a.ts"],
-      ["make test", "src/b.ts"],
+      ["cd 'packages/x' && make test", "packages/x/src/a.ts"],
+      ["cd 'packages/x' && make test", "packages/x/src/b.ts"],
     ],
   );
 });

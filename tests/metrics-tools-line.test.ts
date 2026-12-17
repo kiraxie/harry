@@ -235,8 +235,8 @@ test("each group heading gives the reason it has no coverage, a group crapper fa
 
 test("an error raised while one group's mutator report is built reads failed for the whole tool", () => {
   const home = tempDir("harry-metrics-home-");
-  const truncatedId = `if (!args.includes("--scan") && root.endsWith("packages/y")) {
-  out(".metrics/mutate/y.edn", "{:version 1 :outcomes {" + JSON.stringify(JSON.stringify(["src/y.ts", "y"])) + " :survived}}\\n");
+  const truncatedId = `if (!args.includes("--scan") && args.some((a) => a.startsWith("packages/y/"))) {
+  out(".metrics/mutate/y.edn", "{:version 1 :outcomes {" + JSON.stringify(JSON.stringify(["packages/y/src/y.ts", "y"])) + " :survived}}\\n");
   process.exit(3);
 }`;
   installStub(home, "mutator", `${truncatedId}\n${MUTATOR_FROM_MARKERS}`);

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -15,6 +23,7 @@ import {
   makeRepo,
   mutatorHome,
   PKG,
+  runAudit,
   runMetrics,
   runPlan,
   status,
@@ -28,6 +37,10 @@ import { GRAMMAR_HOME, linkRealTool, realTool } from "./real-tools.ts";
 const REAL_MUTATOR = realTool("mutator", (name) => venvPython(toolClone(name)));
 
 const OVERLAY_SCRIPT = path.resolve(import.meta.dirname, "../src/lib/metrics/overlay-check.py");
+
+const REAL_MUTATOR_PYTHON = REAL_MUTATOR.python;
+const GRAMMAR_CACHE = grammarCache({ ...process.env, ...GRAMMAR_HOME });
+const NO_REAL_MUTATOR = REAL_MUTATOR.absent;
 
 /** Run dirs left under a group's target/mutation-workers. */
 function runDirs(root: string): string[] {
@@ -43,10 +56,14 @@ test("the real overlay check reads a worker baseline, a canary, and an unseen fi
   write(root, "src/a.js", "module.exports = 1;\n");
   write(root, "dist/x.txt", "built\n");
   const check = (command: string) => {
-    const res = spawnSync(REAL_MUTATOR.python, [OVERLAY_SCRIPT, root, "src/a.js", command], {
-      cwd: os.tmpdir(),
-      encoding: "utf8",
-    });
+    const res = spawnSync(
+      REAL_MUTATOR_PYTHON,
+      [OVERLAY_SCRIPT, root, "src/a.js", command, "", ""],
+      {
+        cwd: os.tmpdir(),
+        encoding: "utf8",
+      },
+    );
     assert.equal(res.status, 0, res.stderr);
     return JSON.parse(res.stdout) as { baseline: string; canary: string; tail: string };
   };
@@ -94,8 +111,8 @@ test("in mutator's worker a CLI test over the harness loads the worker's src, no
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
 
   const res = spawnSync(
-    REAL_MUTATOR.python,
-    [OVERLAY_SCRIPT, fixture, "src/commands/metrics.ts", command],
+    REAL_MUTATOR_PYTHON,
+    [OVERLAY_SCRIPT, fixture, "src/commands/metrics.ts", command, "", ""],
     { cwd: os.tmpdir(), encoding: "utf8", env },
   );
 
@@ -155,10 +172,14 @@ for (const row of CANARY_ROWS) {
     const root = tempDir("harry-overlay-row-");
     for (const [rel, text] of Object.entries(row.files)) write(root, rel, text);
     const check = (command: string) => {
-      const res = spawnSync(REAL_MUTATOR.python, [OVERLAY_SCRIPT, root, row.file, command], {
-        cwd: os.tmpdir(),
-        encoding: "utf8",
-      });
+      const res = spawnSync(
+        REAL_MUTATOR_PYTHON,
+        [OVERLAY_SCRIPT, root, row.file, command, "", ""],
+        {
+          cwd: os.tmpdir(),
+          encoding: "utf8",
+        },
+      );
       assert.equal(res.status, 0, res.stderr);
       return JSON.parse(res.stdout) as { baseline: string; canary: string; tail: string };
     };
@@ -176,9 +197,11 @@ for (const row of CANARY_ROWS) {
 /** Runs `code` in mutator's venv python with the helper's globals loaded as `m` (runpy, so main() does not run). */
 function withHelper(code: string, args: string[], input = "") {
   const prelude = "import json, runpy, sys\nm = runpy.run_path(sys.argv[1])\n";
-  return spawnSync(REAL_MUTATOR.python, ["-c", prelude + code, OVERLAY_SCRIPT, ...args], {
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  return spawnSync(REAL_MUTATOR_PYTHON, ["-c", prelude + code, OVERLAY_SCRIPT, ...args], {
     cwd: os.tmpdir(),
     encoding: "utf8",
+    env,
     input,
   });
 }
@@ -190,7 +213,7 @@ test("a language crapper names with no canary row fails the check, naming it, wi
   write(root, "src/a.kt", "fun a() = 1\n");
 
   const res = withHelper(
-    'm["ensure_crapper"]().discover.EXTENSIONS[".kt"] = "kotlin"\nm["main"]([sys.argv[2], "src/a.kt", "true"])\n',
+    'm["ensure_crapper"]().discover.EXTENSIONS[".kt"] = "kotlin"\nm["main"]([sys.argv[2], "src/a.kt", "true", "", ""])\n',
     [root],
   );
 
@@ -401,7 +424,7 @@ test("a file named by its path in the checkout, the worker's symlink resolved, i
   assert.deepEqual(failingFiles(output, worker, root), ["t/a.test.mjs"]);
 });
 
-function coveringTests(script: string, files: Record<string, string> = {}) {
+function coveringTests(script: string, files: Record<string, string> = {}, map = "") {
   const root = tempDir("harry-covering-");
   write(root, "package.json", "{}\n");
   write(root, "src/a.mjs", "export const a = 1;\n");
@@ -409,11 +432,15 @@ function coveringTests(script: string, files: Record<string, string> = {}) {
   write(root, "run.sh", script);
   for (const [rel, text] of Object.entries(files)) write(root, rel, text);
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const res = spawnSync(REAL_MUTATOR.python, [OVERLAY_SCRIPT, root, "src/a.mjs", "sh run.sh"], {
-    cwd: os.tmpdir(),
-    encoding: "utf8",
-    env,
-  });
+  const res = spawnSync(
+    REAL_MUTATOR_PYTHON,
+    [OVERLAY_SCRIPT, root, "src/a.mjs", "sh run.sh", "", map],
+    {
+      cwd: os.tmpdir(),
+      encoding: "utf8",
+      env,
+    },
+  );
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(runDirs(root), []);
   const answer = JSON.parse(res.stdout);
@@ -436,6 +463,238 @@ test("a list that passes on its own, runs fewer tests and takes at most half the
     files: ["t/has space.test.py"],
     command: "(sh run.sh 't/has space.test.py') && (sh run.sh)",
   });
+});
+
+test("in a package group the covering test files are named from the package and the command runs there", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const root = tempDir("harry-covering-pkg-");
+  write(root, "package.json", "{}\n");
+  write(root, "pkg/package.json", "{}\n");
+  write(root, "pkg/src/a.mjs", "export const a = 1;\n");
+  write(root, "pkg/t/has space.test.py", "");
+  write(root, "pkg/run.sh", timed(0));
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+
+  const res = spawnSync(
+    REAL_MUTATOR_PYTHON,
+    [OVERLAY_SCRIPT, root, "pkg/src/a.mjs", "cd 'pkg' && sh run.sh", "pkg", ""],
+    { cwd: os.tmpdir(), encoding: "utf8", env },
+  );
+
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(runDirs(root), []);
+  const answer = JSON.parse(res.stdout);
+  assert.deepEqual([answer.baseline, answer.canary], ["pass", "fail"], answer.tail);
+  assert.deepEqual(answer.tests, {
+    files: ["t/has space.test.py"],
+    command: "(cd 'pkg' && sh run.sh 't/has space.test.py') && (cd 'pkg' && sh run.sh)",
+  });
+});
+
+/**
+ * a.test.mjs calls `f`, c.test.mjs calls it in a child process, b.test.mjs only loads the
+ * file, and d.test.mjs, which never loads it, makes the whole suite slow.
+ */
+function v8Covering(files: Record<string, string>) {
+  const root = tempDir("harry-v8-covering-");
+  write(root, "package.json", '{"type":"module"}\n');
+  write(root, "src/a.mjs", "export function f() {\n  return 1;\n}\n");
+  write(
+    root,
+    "run.sh",
+    'touch .start\n[ $# -eq 0 ] && set -- t/*.test.mjs\nexec node --test "$@"\n',
+  );
+  write(
+    root,
+    "t/d.test.mjs",
+    'import test from "node:test";\nimport fs from "node:fs";\n' +
+      'const startup = fs.existsSync(".start") ? Date.now() - fs.statSync(".start").mtimeMs : 0;\n' +
+      'test("d", () => new Promise((r) => setTimeout(r, Math.max(1500, 4 * startup))));\n',
+  );
+  for (const [rel, text] of Object.entries(files)) write(root, rel, text);
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const res = spawnSync(
+    REAL_MUTATOR_PYTHON,
+    [OVERLAY_SCRIPT, root, "src/a.mjs", "sh run.sh", "", "map"],
+    { cwd: os.tmpdir(), encoding: "utf8", env },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(runDirs(root), []);
+  const answer = JSON.parse(res.stdout);
+  assert.deepEqual([answer.baseline, answer.canary], ["pass", "fail"], answer.tail);
+  return answer.tests;
+}
+
+const CALLS_F =
+  'import test from "node:test";\nimport { f } from "../src/a.mjs";\ntest("a", () => { f(); });\n';
+const LOADS_A = 'import test from "node:test";\nimport "../src/a.mjs";\ntest("b", () => {});\n';
+const CHILD_CALLS_F =
+  'import test from "node:test";\nimport { execFileSync } from "node:child_process";\n' +
+  'test("c", () => { execFileSync(process.execPath, ["--input-type=module", "-e", \'import { f } from "./src/a.mjs"; f();\']); });\n';
+
+test("with the per-test map on, the covering list keeps the canary's test files that ran a function of the file, through a child process too", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const tests = v8Covering({
+    "t/a.test.mjs": CALLS_F,
+    "t/b.test.mjs": LOADS_A,
+    "t/c.test.mjs": CHILD_CALLS_F,
+  });
+
+  assert.deepEqual(tests, {
+    files: ["t/a.test.mjs", "t/c.test.mjs"],
+    command: "(sh run.sh t/a.test.mjs t/c.test.mjs) && (sh run.sh)",
+  });
+});
+
+/**
+ * `mapped_files` over `files` in a root whose path has a space and a non-ASCII
+ * character, as V8 percent-encodes them in its URLs: [the list, the note].
+ */
+function mapped(files: Record<string, string>, runSh = 'exec node --test "$@"\n') {
+  const root = path.join(tempDir("harry-v8-map-"), "has space é");
+  write(root, "package.json", '{"type":"module"}\n');
+  write(root, "src/a.mjs", "export function f() {\n  return 1;\n}\n");
+  write(root, "run.sh", runSh);
+  for (const [rel, text] of Object.entries(files)) write(root, rel, text);
+  const res = withHelper(
+    'from pathlib import Path\nroot = Path(sys.argv[2])\nrunner = m["CommandRunner"]()\nprint(json.dumps(m["mapped_files"](runner, "sh run.sh", root, json.loads(sys.argv[3]), {(root / "src/a.mjs").resolve()}, m["tests_run"](runner.run("sh run.sh", root, None).output))))\n',
+    [root, JSON.stringify(Object.keys(files).filter((f) => f.startsWith("t/")))],
+  );
+  assert.equal(res.status, 0, res.stderr);
+  return JSON.parse(res.stdout) as [string[], string | null];
+}
+
+test("the per-test map keeps the test files that ran a function of the file, through a child process too, under a percent-encoded path", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  assert.deepEqual(
+    mapped({ "t/a.test.mjs": CALLS_F, "t/b.test.mjs": LOADS_A, "t/c.test.mjs": CHILD_CALLS_F }),
+    [["t/a.test.mjs", "t/c.test.mjs"], null],
+  );
+});
+
+test("when no test file runs a function of the file, the per-test map keeps the list, saying why", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  assert.deepEqual(
+    mapped({
+      "t/b.test.mjs": LOADS_A,
+      "u/x.test.mjs": 'import test from "node:test";\ntest("x", () => {});\n',
+    }),
+    [["t/b.test.mjs"], "no covering test file ran a function of it"],
+  );
+});
+
+test("when a per-test coverage run fails, the per-test map keeps the list, naming the test file", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  assert.deepEqual(
+    mapped(
+      { "t/a.test.mjs": CALLS_F, "t/b.test.mjs": LOADS_A },
+      '[ "$*" = t/b.test.mjs ] && exit 1\nexec node --test "$@"\n',
+    ),
+    [["t/a.test.mjs", "t/b.test.mjs"], "the per-test coverage run of t/b.test.mjs exited 1"],
+  );
+});
+
+test("a canary list the per-test map kept and the whole suite then replaced still says why the map did not narrow", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const tests = coveringTests(
+    'exec node --test t/*.test.mjs "$@"\n',
+    {
+      "t/a.test.mjs":
+        'import test from "node:test";\nimport "../src/a.mjs";\ntest("a", () => {});\n',
+      "t/b.test.mjs":
+        'import test from "node:test";\nimport "../src/a.mjs";\ntest("b", () => {});\n',
+    },
+    "map",
+  );
+
+  assert.match(
+    tests.why,
+    /^the test command ran 2 tests with its 2 covering test files appended, against 2 for the whole suite$/,
+  );
+  assert.equal(
+    tests.note,
+    "the per-test coverage run of t/a.test.mjs ran 2 tests, against 2 for the whole suite",
+  );
+});
+
+test("a test command that runs its own glob whatever is appended stops the per-test map after one run, keeping the list", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const log = path.join(tempDir("harry-map-log-"), "runs.log");
+  const calls =
+    'import test from "node:test";\nimport { f } from "../src/a.mjs";\ntest("t", () => f());\n';
+  const tests = coveringTests(
+    `[ $# -eq 1 ] && echo "map $*" >> '${log}'\nexec node --test t/*.test.mjs "$@"\n`,
+    {
+      "src/a.mjs": "export function f() {\n  return 1;\n}\n",
+      "t/a.test.mjs": calls,
+      "t/b.test.mjs": calls,
+      "t/c.test.mjs": calls,
+    },
+    "map",
+  );
+
+  assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 1);
+  assert.equal(
+    tests.note,
+    "the per-test coverage run of t/a.test.mjs ran 3 tests, against 3 for the whole suite",
+  );
+});
+
+test("a per-test coverage run that prints no test count stops the per-test map, keeping the list and naming the test file", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  assert.deepEqual(
+    mapped(
+      { "t/a.test.mjs": CALLS_F, "t/b.test.mjs": CALLS_F },
+      '[ $# -eq 1 ] && { node --test "$@" > /dev/null; exit $?; }\nexec node --test "$@"\n',
+    ),
+    [
+      ["t/a.test.mjs", "t/b.test.mjs"],
+      "the per-test coverage run of t/a.test.mjs printed no test count",
+    ],
+  );
+});
+
+test("a whole suite that prints no test count gets no per-test map, which the trial could not use", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const log = path.join(tempDir("harry-map-log-"), "runs.log");
+  const tests = coveringTests(
+    `[ $# -eq 1 ] && echo "map $*" >> '${log}'\n` +
+      'if [ $# -eq 0 ]; then node --test t/*.test.mjs > out.txt 2>&1; rc=$?; grep -v "tests " out.txt; exit $rc; fi\n' +
+      'exec node --test "$@"\n',
+    {
+      "src/a.mjs": "export function f() {\n  return 1;\n}\n",
+      "t/a.test.mjs": CALLS_F,
+      "t/b.test.mjs": CALLS_F,
+    },
+    "map",
+  );
+
+  assert.equal(existsSync(log), false);
+  assert.deepEqual(tests, { why: "the test command's output gives no test count" });
+});
+
+test("a one-file canary list gets no per-test map, which could not narrow it", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const tests = coveringTests(
+    'exec node --test t/*.test.mjs "$@"\n',
+    {
+      "t/a.test.mjs":
+        'import test from "node:test";\nimport "../src/a.mjs";\ntest("a", () => {});\n',
+    },
+    "map",
+  );
+
+  assert.equal(tests.note, undefined);
 });
 
 const WHOLE_SUITE: {
@@ -536,8 +795,7 @@ test("sum", () => assert.equal(sum(1, 2), 3));
     },
     { "src/x.mjs": source },
   );
-  const home = tempDir("harry-metrics-home-");
-  linkRealTool(home, REAL_MUTATOR);
+  const home = realMutatorHome();
 
   const run = runMetrics(repo, home, {
     extra: ["--test-command", "sh t.sh", "--max-workers", "1"],
@@ -754,6 +1012,32 @@ test("while mutator runs a nested Python group's tests, the checkout under init'
   assert.equal(readFileSync(log, "utf8"), "");
 });
 
+test("while a package group's mutator runs beside a root group, the checkout under init's .gitignore has nothing untracked", () => {
+  const ignores = tempDir("harry-metrics-ignore-");
+  initRun(ignores);
+  const repo = makeRepo(
+    {
+      ".gitignore": `coverage/\n${readFileSync(path.join(ignores, ".gitignore"), "utf8")}`,
+      "package.json": PKG,
+      "packages/x/package.json": PKG,
+    },
+    {
+      "src/index.ts": "export const r = 1; // mut 1 0 killed\n",
+      "packages/x/src/index.ts": "export const x = 1; // mut 1 0 killed\n",
+    },
+  );
+  const home = tempDir("harry-metrics-home-");
+  installCrapper(home);
+  installStub(home, "mutator", MUTATOR_RECORDING_STATUS);
+  const log = path.join(tempDir("harry-metrics-status-"), "status.log");
+
+  const run = runMetrics(repo, home, { binDir: fakeBin(), env: { STATUS_LOG: log } });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(existsSync(log), `mutator ran no mutants\n${run.facts}`);
+  assert.equal(readFileSync(log, "utf8"), "");
+});
+
 test("the coverage run's target still imports a module from the group dir when PYTHONPATH names another dir", {
   skip: HOST_PYTHON === "" ? "no python3 on PATH" : false,
 }, () => {
@@ -794,4 +1078,204 @@ test("the coverage run executes the coverage package on PYTHONPATH, never a cove
   assert.equal(run.status, 0, run.stderr);
   assert.match(toolSection(run.facts, "crapper"), /— coverage: python -m coverage run/, run.facts);
   assert.equal(existsSync(marker), false, "a coverage.py or runpy.py in the group dir ran");
+});
+
+function grammarCache(env: NodeJS.ProcessEnv): string | null {
+  if (!existsSync(REAL_MUTATOR_PYTHON)) return null;
+  const res = spawnSync(
+    REAL_MUTATOR_PYTHON,
+    ["-c", "import tree_sitter_language_pack as t; print(t.cache_dir())"],
+    { encoding: "utf8", env },
+  );
+  return res.status === 0 ? res.stdout.trim() : null;
+}
+
+/**
+ * A HOME whose only tool is the real mutator, linked in so it still finds its sibling
+ * crapper. The grammars are cached under HOME, so the outer cache is linked in too: a
+ * fresh one downloads them, and a download that times out fails the test.
+ */
+function realMutatorHome(): string {
+  const home = tempDir("harry-metrics-home-");
+  linkRealTool(home, REAL_MUTATOR);
+  const inner = grammarCache({ ...process.env, HOME: home });
+  if (GRAMMAR_CACHE !== null && existsSync(GRAMMAR_CACHE) && inner !== null) {
+    mkdirSync(path.dirname(inner), { recursive: true });
+    symlinkSync(GRAMMAR_CACHE, inner);
+  }
+  return home;
+}
+
+test("--only a package measures its sites when the package's test reads a repo-level file by relative path", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const repo = makeRepo(
+    {
+      "contracts/spec.txt": "answer=42\n",
+      "pkg/package.json": JSON.stringify({ name: "pkg", type: "module" }),
+      "pkg/test/a.test.js": [
+        'import assert from "node:assert/strict";',
+        'import { readFileSync } from "node:fs";',
+        'import test from "node:test";',
+        'import { answer } from "../src/a.js";',
+        'test("answer matches the contract", () => {',
+        '  const spec = readFileSync(new URL("../../contracts/spec.txt", import.meta.url), "utf8");',
+        '  assert.equal("answer=" + answer() + "\\n", spec);',
+        "});",
+        "",
+      ].join("\n"),
+      "pkg/src/a.js": "export function answer() {\n  return 42;\n}\n",
+    },
+    { "pkg/src/a.js": "export function answer() {\n  return 40 + 2;\n}\n" },
+  );
+  const home = realMutatorHome();
+  const before = status(repo);
+  const lcov =
+    "mkdir -p coverage && printf 'SF:src/a.js\\nDA:1,1\\nDA:2,1\\nend_of_record\\n' > coverage/lcov.info";
+
+  const run = runMetrics(repo, home, {
+    extra: [
+      "--only",
+      "pkg",
+      "--test-command",
+      `env -u NODE_TEST_CONTEXT "${process.execPath}" --test test/a.test.js`,
+      "--coverage-command",
+      lcov,
+    ],
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  const mutator = toolSection(run.facts, "mutator");
+  assert.doesNotMatch(mutator, /^- \S+: not measured:/m, run.facts);
+  assert.match(mutator, /Sites on changed lines: (\d+) · run: \1 · /, run.facts);
+  assert.match(mutator, /No mutant survived\./, run.facts);
+  assert.equal(status(repo), before);
+});
+
+/**
+ * A Python package under a toplevel pyproject.toml, marked only by `marker`, its `src`
+ * layout also reachable from its venv through an editable install's .pth into the checkout.
+ * Its tests import `venvonly`, which only the package's venv holds.
+ */
+function editablePythonPackage(marker: "setup.cfg" | "setup.py"): string {
+  const repo = makeRepo(
+    {
+      "pyproject.toml": "[project]\nname = 'top'\n",
+      [`pkg/${marker}`]: marker === "setup.cfg" ? "[metadata]\nname = mypkg\n" : "",
+      "pkg/src/mypkg/__init__.py": "",
+      "pkg/tests/__init__.py": "",
+      "pkg/tests/test_mod.py": [
+        "import unittest",
+        "",
+        "import venvonly",
+        "from mypkg.mod import f",
+        "",
+        "",
+        "class F(unittest.TestCase):",
+        "    def test_adds(self):",
+        "        self.assertEqual(f(2, 3), 5)",
+        "",
+      ].join("\n"),
+    },
+    { "pkg/src/mypkg/mod.py": "def f(a, b):\n    return a + b\n" },
+  );
+  writeFileSync(path.join(repo, ".git/info/exclude"), ".venv/\n__pycache__/\n");
+  const venv = path.join(repo, "pkg/.venv");
+  execFileSync(HOST_PYTHON, ["-m", "venv", "--without-pip", venv]);
+  const lib = path.join(venv, "lib");
+  const site = path.join(lib, readdirSync(lib)[0] as string, "site-packages");
+  writeFileSync(path.join(site, "mypkg.pth"), `${path.join(repo, "pkg/src")}\n`);
+  writeFileSync(path.join(site, "venvonly.py"), "");
+  return repo;
+}
+
+const EDITABLE_SKIP = NO_REAL_MUTATOR || (HOST_PYTHON === "" ? "no python3 on PATH" : false);
+
+for (const marker of ["setup.cfg", "setup.py"] as const) {
+  test(`a Python package marked by ${marker} under an editable install has its mutant killed with mutator's default test command`, {
+    skip: EDITABLE_SKIP,
+  }, () => {
+    const repo = editablePythonPackage(marker);
+    const before = status(repo);
+
+    const run = runMetrics(repo, realMutatorHome());
+
+    assert.equal(run.status, 0, run.stderr);
+    const mutator = toolSection(run.facts, "mutator");
+    assert.doesNotMatch(mutator, /^- \S+: not measured:/m, run.facts);
+    assert.match(mutator, /Sites on changed lines: ([1-9]\d*) · run: \1 · /, run.facts);
+    assert.match(mutator, /No mutant survived\./, run.facts);
+    assert.equal(status(repo), before);
+  });
+}
+
+test("a Python package under an editable install has its mutant killed with a --test-command run in the package", {
+  skip: EDITABLE_SKIP,
+}, () => {
+  const repo = editablePythonPackage("setup.cfg");
+  const before = status(repo);
+
+  const run = runMetrics(repo, realMutatorHome(), {
+    extra: [
+      "--only",
+      "pkg",
+      "--test-command",
+      `"${path.join(repo, "pkg/.venv/bin/python")}" -m unittest discover`,
+    ],
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  const mutator = toolSection(run.facts, "mutator");
+  assert.doesNotMatch(mutator, /^- \S+: not measured:/m, run.facts);
+  assert.match(mutator, /Sites on changed lines: ([1-9]\d*) · run: \1 · /, run.facts);
+  assert.match(mutator, /No mutant survived\./, run.facts);
+  assert.equal(status(repo), before);
+});
+
+test("an audit with --run-tests kills a Python package's mutant under an editable install", {
+  skip: EDITABLE_SKIP,
+}, () => {
+  const repo = editablePythonPackage("setup.cfg");
+  const before = status(repo);
+
+  const run = runAudit(repo, realMutatorHome(), fakeBin(), ["--run-tests"]);
+
+  assert.equal(run.status, 0, run.stderr);
+  const facts = readFileSync(path.join(run.out, "metrics.md"), "utf8");
+  const mutator = toolSection(facts, "mutator");
+  assert.doesNotMatch(mutator, /failed:/, facts);
+  assert.match(mutator, /No mutant survived\./, facts);
+  assert.equal(status(repo), before);
+});
+
+function defaultOf(...args: string[]) {
+  return spawnSync(REAL_MUTATOR_PYTHON, [OVERLAY_SCRIPT, "default", ...args], {
+    cwd: os.tmpdir(),
+    encoding: "utf8",
+  });
+}
+
+test("the overlay script's default mode resolves a package's default test command with the package as its root", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const root = tempDir("harry-default-");
+  write(root, "pyproject.toml", "[project]\nname = 'top'\n");
+  write(root, "pkg/setup.py", "from setuptools import setup\nsetup()\n");
+  write(root, "pkg/pytest.ini", "[pytest]\n");
+  write(root, "pkg/src/mypkg/__init__.py", "");
+  write(root, "pkg/src/mypkg/mod.py", "def f(a, b):\n    return a + b\n");
+
+  const res = defaultOf(root, "pkg/src/mypkg/mod.py", "pkg");
+
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(JSON.parse(res.stdout).command, `${REAL_MUTATOR_PYTHON} -m pytest`);
+});
+
+test("the overlay script's default mode with a missing argument exits with its usage", {
+  skip: NO_REAL_MUTATOR,
+}, () => {
+  const res = defaultOf(tempDir("harry-default-"), "pkg/src/mypkg/mod.py");
+
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /^usage: overlay-check\.py /m, res.stderr);
 });
