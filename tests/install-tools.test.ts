@@ -20,6 +20,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { PINNED_TOOLS, syncTools, toolReadiness } from "../scripts/lib/tools.mjs";
+import { SCORER_READ_AT } from "../src/lib/metrics/crapper.ts";
 import { SCHEDULE_READ_AT } from "../src/lib/metrics/mutator.ts";
 import { findTool, isMissing, TOOL_NAMES, type ToolName } from "../src/lib/metrics/tools.ts";
 import { isolate, isolatedSpawn } from "./isolate.ts";
@@ -485,6 +486,15 @@ const PIN_MOVED = `the mutator pin moved: re-read worker_count (workers.py) at t
 test("the mutator pin is the commit runCost's scheduling facts and the overlay check's imports were read at", () => {
   const pin = PINNED_TOOLS.find((t) => t.name === "mutator")?.commit;
   assert.equal(pin, SCHEDULE_READ_AT, PIN_MOVED);
+});
+
+test("the crapper pin is the commit the scorer's imports were read at", () => {
+  const pin = PINNED_TOOLS.find((t) => t.name === "crapper")?.commit;
+  assert.equal(
+    pin,
+    SCORER_READ_AT,
+    "the crapper pin moved: check that the imports of SCORE_SCRIPT in src/lib/metrics/crapper.ts still score a file as the launcher does, then set SCORER_READ_AT to the new pin",
+  );
 });
 
 test("SCHEDULE_READ_AT's comment names every mutator internal the overlay check imports", () => {

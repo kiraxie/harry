@@ -27,6 +27,7 @@ import {
   pmCalls,
   runAudit,
   runMetrics,
+  scorerCalls,
   status,
   tempDir,
   toolSection,
@@ -105,7 +106,7 @@ test("a run that leaves a path it cannot account for exits non-zero naming it", 
   assert.ok(!existsSync(path.join(repo, "target")), "created target/ is still removed");
 });
 
-test("a tool failure, a bad exit or an unparsable snapshot, is recorded with its commit without stopping the others", () => {
+test("a tool failure, a bad exit or unparsable output, is recorded with its commit without stopping the others", () => {
   const repo = makeRepo(
     { "package.json": PKG },
     { "src/m.ts": "export const m = (a: number) => a > 1; // mut > >= survived\n" },
@@ -116,7 +117,9 @@ test("a tool failure, a bad exit or an unparsable snapshot, is recorded with its
     "dryer",
     'process.stderr.write("boom\\n"); process.exit(1);',
   );
-  const crapperCommit = installStub(home, "crapper", 'out(".metrics/crap.edn", "{:entries [");');
+  const crapperCommit = installStub(home, "crapper", "", {
+    ".venv/bin/python": 'process.stdout.write("[{");',
+  });
   installStub(home, "mutator", MUTATOR_FROM_MARKERS);
 
   const run = runMetrics(repo, home, { binDir: fakeBin() });
@@ -126,7 +129,7 @@ test("a tool failure, a bad exit or an unparsable snapshot, is recorded with its
   assert.match(dryer, /failed: dryer exited 1\nboom/);
   assert.match(dryer, new RegExp(`tool commit ${dryerCommit}`));
   const crapper = toolSection(run.facts, "crapper");
-  assert.match(crapper, /failed: EDN: /);
+  assert.match(crapper, /failed: .*JSON/);
   assert.match(crapper, new RegExp(`tool commit ${crapperCommit}`));
   assert.match(toolSection(run.facts, "mutator"), /src\/m\.ts:1 `>` → `>=`/);
 });
@@ -229,11 +232,7 @@ test("audit --run-tests adds coverage and mutator in the checkout and leaves it 
 
   assert.equal(run.status, 0, run.stderr);
   const facts = readFileSync(path.join(run.out, "metrics.md"), "utf8");
-  assert.ok(
-    calls(home, "crapper").some(
-      (c) => argAfter(c.args, "--root") === repo && c.args[0] === "--use-existing-coverage",
-    ),
-  );
+  assert.ok(scorerCalls(home).some((c) => c.root === repo && c.mode === "coverage"));
   assert.match(toolSection(facts, "crapper"), /^- `big` \(.*\) src\/a\.ts:2 — CC 12/m);
   assert.match(toolSection(facts, "mutator"), /src\/a\.ts:2 `>` → `>=`/);
   assert.equal(status(repo), before);
@@ -255,6 +254,23 @@ test("audit --run-tests locates a nested package's function by its repo-relative
   assert.equal(run.status, 0, run.stderr);
   const facts = readFileSync(path.join(run.out, "metrics.md"), "utf8");
   assert.match(toolSection(facts, "crapper"), /^- `deep` \(.*\) packages\/x\/src\/x\.ts:2 — /m);
+});
+
+test("audit --run-tests lists a function whose CRAP score is exactly the bar", () => {
+  const repo = makeRepo(
+    { "package.json": PKG },
+    { "src/a.ts": "// crap atBar 10 1\nfunction atBar() {}\n" },
+  );
+  const home = tempDir("harry-metrics-home-");
+  installCrapper(home);
+
+  const run = runAudit(repo, home, fakeBin(), ["--run-tests"]);
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(
+    toolSection(readFileSync(path.join(run.out, "metrics.md"), "utf8"), "crapper"),
+    /^- `atBar` \(a\) src\/a\.ts:2 — CC 10, coverage 100\.0%, CRAP 10\.0$/m,
+  );
 });
 
 function nodeRepo(): string {
@@ -402,10 +418,12 @@ test("a stdlib-named file at a Python group root shadows no tool", () => {
   assert.doesNotMatch(run.facts, /failed|shadowed/, run.facts);
   assert.match(toolSection(run.facts, "crapper"), /`p` \(.*\) src\/p\.py:2 /, run.facts);
   assert.match(toolSection(run.facts, "mutator"), /src\/p\.py:3 `>` → `>=`/, run.facts);
-  for (const tool of ["crapper", "mutator"]) {
-    const roots = calls(home, tool).map((c) => argAfter(c.args, "--root"));
-    assert.ok(roots.includes(repo), `${tool} --root ${roots.join(", ")}`);
-  }
+  const roots = {
+    crapper: scorerCalls(home).map((c) => c.root),
+    mutator: calls(home, "mutator").map((c) => argAfter(c.args, "--root")),
+  };
+  for (const [tool, dirs] of Object.entries(roots))
+    assert.ok(dirs.includes(repo), `${tool} root ${dirs.join(", ")}`);
 });
 
 test("every tool start runs in its own fresh empty dir outside the checkout, gone once it returns, -P on the venv python only", () => {
@@ -426,7 +444,7 @@ test("every tool start runs in its own fresh empty dir outside the checkout, gon
   const launcher = ["dryer", "crapper", "mutator"].flatMap((t) => calls(home, t));
   const python = ["crapper", "mutator"].flatMap((t) => calls(home, t, ".venv/bin"));
   assert.ok(launcher.length >= 3, `launcher starts: ${launcher.length}`);
-  assert.equal(python.length, 2, "the crapper spans script and one overlay check");
+  assert.equal(python.length, 2, "the crapper scorer and one overlay check");
   const all = [...launcher, ...python];
   assert.equal(new Set(all.map((c) => c.cwd)).size, all.length, "a cwd was reused");
   for (const c of all) {

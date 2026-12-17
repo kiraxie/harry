@@ -90,7 +90,7 @@ test("a --coverage-command that leaves no lcov.info is a coverage gap", () => {
   );
   assert.match(
     toolSection(run.facts, "mutator"),
-    /— every site run: coverage command `true` produced no lcov\.info/,
+    /— no line skipped: coverage command `true` produced no lcov\.info/,
   );
   assert.ok(mutatorRuns(home)[0].args.includes("--no-coverage"));
 });

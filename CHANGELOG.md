@@ -23,11 +23,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mutator heading now gives the reason its group ran without coverage. The
   executing skill copies that line into the item's `metrics at` record instead of working
   it out from the rest of the file.
+- **Metrics measures a package whose tests run from the workspace root.** A JavaScript or
+  TypeScript file is now measured from the nearest directory whose `package.json` has a
+  `test` script. Before, a package with no `test` script of its own was given one that
+  does not exist, and none of its mutants ran. `--only` takes that directory too. When no
+  `package.json` above the file has a `test` script, its files are listed as not measured,
+  with that reason, unless you pass `--test-command`.
 
 ### Removed
 
 - **`HARRY_GLOBAL` is gone.** The installer now refuses to run while it is set. Set
   `CLAUDE_CONFIG_DIR` to the directory instead.
+
+### Fixed
+
+- **Metrics no longer changes your `node_modules`.** pnpm 12 installs packages before it
+  runs a script, and during a metrics run that install could rewrite the project's own
+  `node_modules` and leave dead links, while the run still reported success. If a project
+  was already damaged, run `pnpm install --frozen-lockfile --offline` there once. The
+  coverage command no longer installs either, so after changing a dependency, run
+  `pnpm install` before you measure.
+- **Crapper no longer takes one file's coverage for another's.** When two files had similar
+  paths, such as `index.ts` and `src/index.ts`, the one missing from the coverage report
+  could take the other's score and drop out of the list. An entry in `lcov.info` now counts
+  only for the file it names. So when your tests run a built copy, such as `lib/index.js`,
+  its coverage no longer counts for the source in `src/`, which scores 0%.
 
 ## [0.29.0] - 2026-12-08
 

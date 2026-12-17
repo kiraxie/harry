@@ -5,22 +5,23 @@ import path from "node:path";
 import { getRepoRoot, gitChecked } from "../lib/git.ts";
 import {
   beforeComplexity,
-  type CrapEntry,
   changedRanges,
-  functionSpans,
   judge,
   renderJudged,
   renderOverBar,
   runCrapper,
+  type Scored,
+  scoreFiles,
 } from "../lib/metrics/crapper.ts";
 import { DRYER_SCOPE_NOTE, renderPairs, runDryer, touching } from "../lib/metrics/dryer.ts";
 import {
   coveragePlan,
   type Group,
   groupFiles,
-  packageManager,
   repoPath,
   runCoverage,
+  type TestPlan,
+  testPlan,
 } from "../lib/metrics/groups.ts";
 import { withArtifactGuard } from "../lib/metrics/guard.ts";
 import { Interrupted, rethrowInterrupt } from "../lib/metrics/interrupt.ts";
@@ -42,10 +43,11 @@ import {
 import {
   addedLines,
   changedSourceFiles,
+  trackedFiles,
   trackedSourceFiles,
   withSnapshot,
 } from "../lib/metrics/scope.ts";
-import { type ChangedLines, selectSites, type Walk } from "../lib/metrics/select.ts";
+import { type ChangedLines, type Refuse, selectSites, type Walk } from "../lib/metrics/select.ts";
 import {
   findTool,
   isMissing,
@@ -183,7 +185,7 @@ function coverageCounts(coverages: Coverage[]) {
 
 const COVERAGE_HEADING = {
   crapper: { ready: (command: string) => `coverage: ${command}`, without: "complexity only" },
-  mutator: { ready: () => "uncovered lines skipped", without: "every site run" },
+  mutator: { ready: () => "uncovered lines skipped", without: "no line skipped" },
 };
 
 function coverageHeading(name: keyof typeof COVERAGE_HEADING, coverage: Coverage): string {
@@ -202,15 +204,32 @@ function onlyName(dir: string): string {
 
 function beforeRun(tool: Tool, root: string, base: string, groups: Group[]) {
   return withSnapshot(root, base, (snap) => {
-    const out = new Map<Group, Map<string, number>>();
-    for (const group of groups) {
+    const complexity = (group: Group) => {
       const dir = path.join(snap, group.dir);
       const files = group.files.filter((f) => existsSync(path.join(dir, f)));
-      const entries: CrapEntry[] = files.length > 0 ? runCrapper(tool, dir, files, false) : [];
-      out.set(group, beforeComplexity(entries));
-    }
-    return out;
+      return beforeComplexity(scoreFiles(tool, dir, files, null));
+    };
+    return new Map(groups.map((g) => [g, complexity(g)]));
   });
+}
+
+function namesakes(root: string, group: Group): string[] {
+  const under = repoPath(group, "");
+  const own = new Set(group.files);
+  const names = new Set(group.files.map((f) => path.posix.basename(f)));
+  return trackedFiles(root)
+    .filter((f) => f.startsWith(under) && names.has(path.posix.basename(f)))
+    .map((f) => f.slice(under.length))
+    .filter((f) => !own.has(f));
+}
+
+function scoreGroup(tool: Tool, root: string, group: Group, coverage: Coverage): Scored[] {
+  const others = coverage.kind === "ready" ? namesakes(root, group) : null;
+  return scoreFiles(tool, path.join(root, group.dir), group.files, others);
+}
+
+function placeIn(group: Group): (entry: Scored) => string {
+  return (e) => `${repoPath(group, e.file)}:${e.start}`;
 }
 
 function crapperGroup(
@@ -221,13 +240,10 @@ function crapperGroup(
   before: Map<string, number>,
   coverage: Coverage,
 ): string {
-  const dir = path.join(root, group.dir);
-  const after = runCrapper(tool, dir, group.files, coverage.kind === "ready");
-  const spans = functionSpans(tool, dir, group.files);
-  const hits = judge(after, before, spans, (file) =>
+  const hits = judge(scoreGroup(tool, root, group, coverage), before, (file) =>
     changedRanges(root, base, repoPath(group, file)),
   );
-  const lines = hits.map((h) => renderJudged(h, (s) => `${repoPath(group, s.file)}:${s.start}`));
+  const lines = hits.map((h) => renderJudged(h, placeIn(group)));
   return lines.length > 0 ? lines.join("\n") : "No new or touched function crosses the bar.";
 }
 
@@ -320,16 +336,16 @@ function survivorLines(group: Group, outcomes: Outcome[]): string {
 
 /** Every site in every tracked file, with today's default test command. */
 function auditMutator(root: string, groups: Group[], tool: Tool, coverageOf: CoverageOf): string {
-  const pm = packageManager(root);
   return eachGroup("mutator", groups, tool, coverageOf, (group, coverage) => {
-    const testCommand = group.kind === "node" ? `${pm} test` : null;
+    const plan = testPlan(root, group, null);
+    if ("skip" in plan) return untestedText(plan.skip);
     const outcomes = runMutator(
       tool,
       path.join(root, group.dir),
       group.files,
       coverage.kind === "ready",
       {
-        testCommand,
+        testCommand: plan.command,
         lines: null,
         maxWorkers: null,
       },
@@ -339,13 +355,9 @@ function auditMutator(root: string, groups: Group[], tool: Tool, coverageOf: Cov
 }
 
 function auditCrapper(root: string, groups: Group[], tool: Tool, coverageOf: CoverageOf): string {
-  return eachGroup("crapper", groups, tool, coverageOf, (group, coverage) => {
-    const dir = path.join(root, group.dir);
-    return renderOverBar(runCrapper(tool, dir, group.files, coverage.kind === "ready"), {
-      spans: functionSpans(tool, dir, group.files),
-      where: (s) => `${repoPath(group, s.file)}:${s.start}`,
-    });
-  }).text;
+  return eachGroup("crapper", groups, tool, coverageOf, (group, coverage) =>
+    renderOverBar(scoreGroup(tool, root, group, coverage), placeIn(group)),
+  ).text;
 }
 
 function changedLinesOf(root: string, base: string, groups: Group[]): ChangedLines {
@@ -374,13 +386,39 @@ const NOT_MEASURED: Record<NotMeasured["kind"], string> = {
   unseen: "not measured: no test sees this file in mutator's worker",
 };
 
+type Unmeasured = NotMeasured | { file: string; kind: "untested"; why: string };
+
+function untestedText(why: string): string {
+  return `not measured: ${why}`;
+}
+
 function fileLines(group: Group, file: string, text: string): string[] {
   const [first, ...rest] = text.split("\n");
   return [`- ${repoPath(group, file)}: ${first}`, ...rest.map((l) => `    ${l}`)];
 }
 
-function notMeasuredText(n: NotMeasured): string {
+function notMeasuredText(n: Unmeasured): string {
+  if (n.kind === "untested") return untestedText(n.why);
   return n.tail === "" ? NOT_MEASURED[n.kind] : `${NOT_MEASURED[n.kind]}\n${n.tail}`;
+}
+
+type PlanOf = (group: Group) => TestPlan;
+
+function testPlans(root: string, groups: Group[], override: string | null): PlanOf {
+  const plans = new Map(groups.map((g) => [g, testPlan(root, g, override)]));
+  return (group) => plans.get(group) as TestPlan;
+}
+
+function refuseUntested(planOf: PlanOf): Refuse<Unmeasured> {
+  return (group, file) => {
+    const plan = planOf(group);
+    return "skip" in plan ? { file, kind: "untested", why: plan.skip } : null;
+  };
+}
+
+function testCommandText(plan: TestPlan): string {
+  if ("skip" in plan) return "none";
+  return plan.command === null ? "mutator's default for the language" : `\`${plan.command}\``;
 }
 
 function mutantTestsText(t: MutantTests): string {
@@ -391,7 +429,8 @@ function mutantTestsText(t: MutantTests): string {
 
 /**
  * Unit mode: only the selected sites on changed lines run, and only their outcomes
- * count. A file mutator's worker cannot measure is listed, never mutated.
+ * count. A file with no test command, or that mutator's worker cannot measure, is
+ * listed, never mutated.
  */
 function unitMutator(
   root: string,
@@ -401,17 +440,25 @@ function unitMutator(
   tool: Tool,
   coverageOf: CoverageOf,
 ): Report<"mutator"> {
-  const pm = packageManager(root);
-  const testCommandOf = (group: Group) =>
-    opts.testCommand ?? (group.kind === "node" ? `${pm} test` : null);
+  const planOf = testPlans(root, groups, opts.testCommand);
+  const testCommandOf = (group: Group) => {
+    const plan = planOf(group);
+    return "skip" in plan ? null : plan.command;
+  };
   let filesFailed = 0;
   let filesNotMeasured = 0;
-  const selection = selectSites(tool, root, groups, changed, opts.maxMutants, (group, file) =>
-    checkFile(tool, path.join(root, group.dir), file, testCommandOf(group)),
+  const selection = selectSites<Unmeasured, MutantTests>(
+    tool,
+    root,
+    groups,
+    changed,
+    opts.maxMutants,
+    refuseUntested(planOf),
+    (group, file) => checkFile(tool, path.join(root, group.dir), file, testCommandOf(group)),
   );
   const parts = groups.map((group) => {
     const coverage = coverageOf(group);
-    const sel = selection.get(group) as Walk<NotMeasured, MutantTests>;
+    const sel = selection.get(group) as Walk<Unmeasured, MutantTests>;
     const testCommand = testCommandOf(group);
     const runs = runSelected(
       tool,
@@ -435,7 +482,7 @@ function unitMutator(
         : [];
     });
     const facts = [
-      `Test command: ${testCommand === null ? "mutator's default for the language" : `\`${testCommand}\``} · Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
+      `Test command: ${testCommandText(planOf(group))} · Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
       `Sites on changed lines: ${sel.sites.length} · run: ${outcomes.length} · not run (uncovered): ${uncovered}${failedSites > 0 ? ` · failed: ${failedSites}` : ""} · not measured: ${sel.unmeasured.length} · not selected (--max-mutants): ${sel.notSelected.length}`,
       "",
       survivorLines(group, outcomes),
@@ -484,7 +531,7 @@ function unitCrapper(
 ): Report<"crapper"> {
   const before = beforeRun(tool, root, base, groups);
   const { text, reported } = eachGroup("crapper", groups, tool, coverageOf, (group, coverage) =>
-    crapperGroup(tool, root, base, group, before.get(group) ?? new Map(), coverage),
+    crapperGroup(tool, root, base, group, before.get(group) as Map<string, number>, coverage),
   );
   if (reported.length === 0) return { outcome: { state: "failed" }, text };
   return {
@@ -568,8 +615,17 @@ function runPlan(cwd: string, baseRef: string, opts: UnitOptions): void {
     let checkRuns = 0;
     const changed = changedLinesOf(root, base, groups);
     const cap = opts.maxMutants;
+    const planOf = testPlans(root, groups, opts.testCommand);
     // The plan runs no test, so it assumes every checked file passes the overlay check.
-    const selection = selectSites(mutator, root, groups, changed, cap, () => ({ passed: null }));
+    const selection = selectSites<Unmeasured, null>(
+      mutator,
+      root,
+      groups,
+      changed,
+      cap,
+      refuseUntested(planOf),
+      () => ({ passed: null }),
+    );
     const picked = (n: number, groupLine: boolean) =>
       cap === null ? "" : ` ${n} selected${groupLine ? ` (--max-mutants ${cap})` : ""},`;
     for (const group of groups) {
@@ -586,8 +642,10 @@ function runPlan(cwd: string, baseRef: string, opts: UnitOptions): void {
       // The files the walk checked: with every check passing, the files mutator is handed.
       const groupChecks = sel.passed.size * OVERLAY_CHECK_RUNS;
       checkRuns += groupChecks;
+      const plan = planOf(group);
+      const untested = "skip" in plan ? `, ${untestedText(plan.skip)}` : "";
       lines.push(
-        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}`,
+        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}${untested}`,
       );
       for (const f of files) {
         const own = sel.sites.filter((s) => s.file === f.file).length;
@@ -716,7 +774,7 @@ async function runAudit(cwd: string, out: string, runTests: boolean): Promise<vo
 
   const complexity = attemptText(tools.crapper, (tool) =>
     withSnapshot(root, head, (dir) => {
-      const entries = runCrapper(tool, dir, [], false);
+      const entries = runCrapper(tool, dir);
       copyFrom(dir, ".metrics/crap.edn", path.join(outDir, "crap.edn"));
       return renderOverBar(entries);
     }),

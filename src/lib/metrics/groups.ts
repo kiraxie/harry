@@ -6,6 +6,7 @@ import path from "node:path";
 import { resolveOnPath } from "../path-search.ts";
 import { throwIfInterrupted } from "./interrupt.ts";
 import { byPath } from "./scope.ts";
+import { noInstallEnv } from "./tools.ts";
 
 export type GroupKind = "node" | "python" | "other";
 
@@ -27,26 +28,39 @@ function kindOf(rel: string): GroupKind {
   return "other";
 }
 
-function nearest(root: string, rel: string, markers: string[]): string {
+function nearest(root: string, rel: string, holds: (dir: string) => boolean): string | null {
   let dir = path.posix.dirname(rel);
   for (;;) {
     const here = dir === "." ? "" : dir;
-    if (markers.some((m) => existsSync(path.join(root, here, m)))) return here;
-    if (here === "") return "";
+    if (holds(path.join(root, here))) return here;
+    if (here === "") return null;
     dir = path.posix.dirname(dir);
   }
+}
+
+function hasMarker(markers: string[]): (dir: string) => boolean {
+  return (dir) => markers.some((m) => existsSync(path.join(dir, m)));
+}
+
+const isPackage = hasMarker(["package.json"]);
+
+function hasTestScript(dir: string): boolean {
+  return Boolean(readPackage(dir).scripts?.test);
+}
+
+function groupDir(root: string, rel: string, kind: GroupKind): string {
+  if (kind === "node") {
+    return nearest(root, rel, hasTestScript) ?? nearest(root, rel, isPackage) ?? "";
+  }
+  if (kind === "python") return nearest(root, rel, hasMarker(PYTHON_MARKERS)) ?? "";
+  return "";
 }
 
 export function groupFiles(root: string, files: string[]): Group[] {
   const groups = new Map<string, Group>();
   for (const rel of files) {
     const kind = kindOf(rel);
-    const dir =
-      kind === "node"
-        ? nearest(root, rel, ["package.json"])
-        : kind === "python"
-          ? nearest(root, rel, PYTHON_MARKERS)
-          : "";
+    const dir = groupDir(root, rel, kind);
     const key = `${kind}\0${dir}`;
     const group = groups.get(key) ?? { dir, kind, files: [] };
     group.files.push(dir === "" ? rel : path.posix.relative(dir, rel));
@@ -66,6 +80,17 @@ export function packageManager(root: string): PackageManager {
   if (existsSync(path.join(root, "pnpm-lock.yaml"))) return "pnpm";
   if (existsSync(path.join(root, "yarn.lock"))) return "yarn";
   return "npm";
+}
+
+const NO_TEST_SCRIPT = "package.json has no test script";
+
+export type TestPlan = { command: string | null } | { skip: string };
+
+export function testPlan(root: string, group: Group, override: string | null): TestPlan {
+  if (override !== null) return { command: override };
+  if (group.kind !== "node") return { command: null };
+  if (!hasTestScript(path.join(root, group.dir))) return { skip: NO_TEST_SCRIPT };
+  return { command: `${packageManager(root)} test` };
 }
 
 /** One coverage command, with the text a reader would type for it. */
@@ -132,7 +157,7 @@ function nodePlan(groupDir: string, pm: PackageManager): OwnPlan {
       ],
     };
   }
-  if (!scripts.test) return { skip: "package.json has no test script" };
+  if (!scripts.test) return { skip: NO_TEST_SCRIPT };
   return {
     steps: [
       step([
@@ -270,7 +295,7 @@ export function runCoverage(
     const [bin, ...args] = argv;
     const resolved = path.isAbsolute(bin) ? bin : resolveOnPath(bin, process.env);
     if (resolved === null) return `${bin} is not on PATH`;
-    const res = spawnSync(resolved, args, { cwd: groupDir, stdio: "ignore" });
+    const res = spawnSync(resolved, args, { cwd: groupDir, stdio: "ignore", env: noInstallEnv() });
     throwIfInterrupted(res);
     if (res.status !== 0)
       return `coverage command \`${label}\` exited ${res.status ?? "by signal"}`;

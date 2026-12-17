@@ -247,7 +247,7 @@ test("--plan without a cap counts check runs for every file, assuming every chec
 
 test("--plan counts no coverage run for a skipped coverage plan unless --coverage-command replaces it", () => {
   const repo = makeRepo(
-    { "package.json": "{}\n" },
+    { "package.json": JSON.stringify({ scripts: { test: "vitest" } }) },
     { "src/a.ts": "export const a = 1; // mut 1 0 killed\n" },
   );
   const home = mutatorHome();

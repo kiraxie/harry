@@ -52,6 +52,8 @@ interface Row {
   /** In cap order: repo path, then line. */
   entries: Entry[];
   maxMutants: number | null;
+  /** The dirs of the groups whose files are refused unchecked. */
+  refused?: string[];
   /** The files the check rejects, as `<group dir>|<group-relative file>`. */
   rejects: string[];
   want: Map<Group, Walk<Why, string>>;
@@ -219,13 +221,57 @@ const rows: Row[] = [
       ["packages/y", "src/index.ts"],
     ],
   },
+  {
+    name: "cap 1: refused groups before and after the cap are unmeasured, unchecked and take none of it",
+    groups: [x, y, z],
+    entries: [
+      at(x, "src/index.ts", 1),
+      at(x, "src/index.ts", 2),
+      at(y, "src/index.ts", 1),
+      at(y, "src/index.ts", 2),
+      at(z, "src/index.ts", 1),
+    ],
+    maxMutants: 1,
+    refused: ["packages/x", "packages/z"],
+    rejects: [],
+    want: new Map([
+      [
+        x,
+        walk({
+          sites: [s("src/index.ts", 1), s("src/index.ts", 2)],
+          unmeasured: [s("src/index.ts", 1), s("src/index.ts", 2)],
+          notMeasured: [{ why: "refused src/index.ts" }],
+        }),
+      ],
+      [
+        y,
+        walk({
+          sites: [s("src/index.ts", 1), s("src/index.ts", 2)],
+          selected: [s("src/index.ts", 1)],
+          notSelected: [s("src/index.ts", 2)],
+          passed: new Map([["src/index.ts", "ran src/index.ts"]]),
+        }),
+      ],
+      [
+        z,
+        walk({
+          sites: [s("src/index.ts", 1)],
+          unmeasured: [s("src/index.ts", 1)],
+          notMeasured: [{ why: "refused src/index.ts" }],
+        }),
+      ],
+    ]),
+    calls: [["packages/y", "src/index.ts"]],
+  },
 ];
 
 for (const row of rows) {
   test(`walkSites: ${row.name}`, () => {
     const calls: [string, string][] = [];
     const rejects = new Set(row.rejects);
-    const got = walkSites(row.groups, row.entries, row.maxMutants, (group, file) => {
+    const refuse = (group: Group, file: string) =>
+      row.refused?.includes(group.dir) ? { why: `refused ${file}` } : null;
+    const got = walkSites(row.groups, row.entries, row.maxMutants, refuse, (group, file) => {
       calls.push([group.dir, file]);
       return rejects.has(`${group.dir}|${file}`)
         ? { rejected: { why: file } }

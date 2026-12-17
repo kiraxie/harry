@@ -99,10 +99,12 @@ export function addedLines(root: string, base: string, file: string): Set<number
   return lines;
 }
 
+export function trackedFiles(root: string): string[] {
+  return lines(gitChecked(root, ["ls-files"]).stdout).sort(byPath);
+}
+
 export function trackedSourceFiles(root: string): string[] {
-  return lines(gitChecked(root, ["ls-files"]).stdout)
-    .filter(isSourceFile)
-    .sort(byPath);
+  return trackedFiles(root).filter(isSourceFile);
 }
 
 export function withSnapshot<T>(root: string, ref: string, fn: (dir: string) => T): T {

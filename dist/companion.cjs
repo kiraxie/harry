@@ -873,8 +873,11 @@ function addedLines(root, base, file) {
   }
   return lines2;
 }
+function trackedFiles(root) {
+  return lines(gitChecked(root, ["ls-files"]).stdout).sort(byPath);
+}
 function trackedSourceFiles(root) {
-  return lines(gitChecked(root, ["ls-files"]).stdout).filter(isSourceFile).sort(byPath);
+  return trackedFiles(root).filter(isSourceFile);
 }
 function withSnapshot(root, ref, fn) {
   const dir = (0, import_node_fs8.mkdtempSync)(import_node_path8.default.join(import_node_os4.default.tmpdir(), "harry-metrics-snap-"));
@@ -1014,10 +1017,20 @@ function findTool(name) {
   const commit = head.status === 0 ? head.stdout.trim() : "unknown";
   return { name, dir, launcher, python, commit };
 }
+var INSTALL_FIRST = "pnpm_config_verify_deps_before_run";
+function noInstallEnv() {
+  const kept = Object.entries(process.env).filter(([name]) => name.toLowerCase() !== INSTALL_FIRST);
+  return { ...Object.fromEntries(kept), [INSTALL_FIRST]: "false" };
+}
 function spawnTool(bin, args) {
   const cwd = (0, import_node_fs10.mkdtempSync)(import_node_path11.default.join(import_node_os6.default.tmpdir(), "harry-tool-"));
   try {
-    const res = (0, import_node_child_process6.spawnSync)(bin, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    const res = (0, import_node_child_process6.spawnSync)(bin, args, {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+      env: noInstallEnv()
+    });
     throwIfInterrupted(res);
     if (res.error) throw res.error;
     return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
@@ -1038,10 +1051,9 @@ function failureTail(run) {
 
 // src/lib/metrics/crapper.ts
 var CRAP_LIMIT = 10;
-var key = (namespace, name) => `${namespace}\0${name}`;
-function runCrapper(tool, root, files, coverage) {
-  const mode = coverage ? "--use-existing-coverage" : "--no-coverage";
-  const run = runTool(tool, [mode, "--root", root, ...files]);
+var key = (s) => `${s.file}\0${s.namespace}\0${s.name}`;
+function runCrapper(tool, root) {
+  const run = runTool(tool, ["--no-coverage", "--root", root]);
   if (run.status !== 0) throw new Error(`crapper exited ${run.status}
 ${failureTail(run)}`);
   const text = (0, import_node_fs11.readFileSync)(import_node_path12.default.join(root, ".metrics", "crap.edn"), "utf8");
@@ -1049,78 +1061,102 @@ ${failureTail(run)}`);
   if (!Array.isArray(snap?.entries)) throw new Error("crap.edn has no :entries vector");
   return snap.entries;
 }
-var SPANS_SCRIPT = `
+var SCORE_SCRIPT = `
 import json, sys
 from pathlib import Path
+from crapper.coverage import load_bundle, normalize_path
+from crapper.crap import make_entry
 from crapper.discover import language_of
 from crapper.languages import functions_in_file
-root = Path(sys.argv[1]).resolve()
+mode, root = sys.argv[1], Path(sys.argv[2]).resolve()
+split = sys.argv.index("--", 3)
+files = sys.argv[3:split]
+known = [*files, *sys.argv[split + 1:]]
+def segments(name):
+    return tuple(part for part in normalize_path(name).split("/") if part)
+by_segments = {segments(rel): (root / rel).resolve() for rel in known}
+def owner_of(report_key):
+    named = (root / normalize_path(report_key)).resolve()
+    if named.is_file():
+        return named
+    parts = segments(report_key)
+    ends = (by_segments.get(parts[n:]) for n in range(len(parts)))
+    return next((p for p in ends if p is not None), None)
+bundle = load_bundle(root) if mode == "coverage" else None
+owned = {}
+if bundle is not None:
+    bundle.bind_sources(known)
+    for report_key, lines in bundle.lcov.items():
+        owned.setdefault(owner_of(report_key), {})[report_key] = lines
+unowned = owned.pop(None, {})
 out = []
-for rel in sys.argv[2:]:
+for rel in files:
     p = (root / rel).resolve()
     lang = language_of(p)
     if lang is None:
         continue
-    src = p.read_text(encoding="utf-8", errors="replace")
-    for f in functions_in_file(lang, src, p.relative_to(root).as_posix(), str(root)):
-        out.append({"file": rel, "namespace": f.namespace, "name": f.name, "start": f.start_line, "end": f.end_line})
+    if bundle is not None:
+        bundle.lcov = owned.get(p, unowned)
+    source = p.read_text(encoding="utf-8", errors="replace")
+    for f in functions_in_file(lang, source, p.relative_to(root).as_posix(), str(root)):
+        e = make_entry(f, None if bundle is None else bundle.percent_for(f) or 0.0)
+        out.append({"file": rel, "namespace": e.namespace, "name": e.name, "start": f.start_line, "end": f.end_line, "complexity": e.complexity, "coverage": e.coverage, "crap": e.crap})
 print(json.dumps(out))
 `;
-function functionSpans(tool, root, files) {
-  const res = runToolPython(tool, ["-c", SPANS_SCRIPT, root, ...files]);
-  if (res.status !== 0) {
-    throw new Error(`function spans failed (${tool.python}): ${res.stderr.trim()}`);
-  }
-  return JSON.parse(res.stdout);
+function scoreFiles(tool, root, files, namesakes2) {
+  if (files.length === 0) return [];
+  const mode = namesakes2 === null ? "complexity" : "coverage";
+  const args = ["-c", SCORE_SCRIPT, mode, root, ...files, "--", ...namesakes2 ?? []];
+  const run = runToolPython(tool, args);
+  if (run.status !== 0) throw new Error(`crapper exited ${run.status}
+${failureTail(run)}`);
+  return JSON.parse(run.stdout);
 }
 function changedRanges(repo, base, file) {
   return diffHunks(repo, base, file).map(
     ([start, count2]) => count2 === 0 ? [start, start + 1] : [start, start + count2 - 1]
   );
 }
-function touches(span2, ranges) {
-  return ranges.some(([a, b]) => a <= span2.end && b >= span2.start);
+function touches(s, ranges) {
+  return ranges.some(([a, b]) => a <= s.end && b >= s.start);
 }
 function crapFloor(e) {
   return e.crap ?? e.complexity;
 }
-function judge(after, before, spans, rangesOf) {
-  const spanOf = new Map(spans.map((s) => [key(s.namespace, s.name), s]));
+function worstFirst(a, b) {
+  return crapFloor(b) - crapFloor(a);
+}
+function judge(after, before, rangesOf) {
   const out = [];
   for (const entry of after) {
-    const k = key(entry.namespace, entry.name);
-    const span2 = spanOf.get(k);
-    const old = before.get(k);
+    const old = before.get(key(entry));
     if (old === void 0) {
-      if (crapFloor(entry) >= CRAP_LIMIT) out.push({ kind: "new", entry, span: span2 });
+      if (crapFloor(entry) >= CRAP_LIMIT) out.push({ kind: "new", entry });
       continue;
     }
-    if (span2 === void 0 || !touches(span2, rangesOf(span2.file))) continue;
+    if (!touches(entry, rangesOf(entry.file))) continue;
     if (entry.complexity > old || crapFloor(entry) >= CRAP_LIMIT) {
-      out.push({ kind: "touched", entry, span: span2, before: old });
+      out.push({ kind: "touched", entry, before: old });
     }
   }
-  return out;
+  return out.sort((a, b) => worstFirst(a.entry, b.entry));
 }
 function beforeComplexity(entries) {
-  return new Map(entries.map((e) => [key(e.namespace, e.name), e.complexity]));
+  return new Map(entries.map((e) => [key(e), e.complexity]));
 }
 function scored(e) {
   return e.crap === null ? `CRAP \u2265 ${e.complexity} (complexity only)` : `coverage ${(e.coverage ?? 0).toFixed(1)}%, CRAP ${e.crap.toFixed(1)}`;
 }
 function renderJudged(j, where) {
   const e = j.entry;
-  const at = j.span ? ` ${where(j.span)}` : "";
   const cc = j.before === void 0 ? `CC ${e.complexity}` : `CC ${j.before} \u2192 ${e.complexity}`;
-  return `- ${j.kind} \`${e.name}\` (${e.namespace})${at} \u2014 ${cc}, ${scored(e)}`;
+  return `- ${j.kind} \`${e.name}\` (${e.namespace}) ${where(e)} \u2014 ${cc}, ${scored(e)}`;
 }
-function renderOverBar(entries, located) {
-  const over = entries.filter((e) => crapFloor(e) >= CRAP_LIMIT).sort((a, b) => crapFloor(b) - crapFloor(a));
+function renderOverBar(entries, where) {
+  const over = entries.filter((e) => crapFloor(e) >= CRAP_LIMIT).sort(worstFirst);
   if (over.length === 0) return "No function crosses the bar.";
-  const spanOf = new Map((located?.spans ?? []).map((s) => [key(s.namespace, s.name), s]));
   return over.map((e) => {
-    const span2 = spanOf.get(key(e.namespace, e.name));
-    const at = span2 && located ? ` ${located.where(span2)}` : "";
+    const at = where ? ` ${where(e)}` : "";
     return `- \`${e.name}\` (${e.namespace})${at} \u2014 CC ${e.complexity}, ${scored(e)}`;
   }).join("\n");
 }
@@ -1169,20 +1205,34 @@ function kindOf(rel) {
   if (ext === ".py") return "python";
   return "other";
 }
-function nearest(root, rel, markers) {
+function nearest(root, rel, holds) {
   let dir = import_node_path14.default.posix.dirname(rel);
   for (; ; ) {
     const here = dir === "." ? "" : dir;
-    if (markers.some((m) => (0, import_node_fs13.existsSync)(import_node_path14.default.join(root, here, m)))) return here;
-    if (here === "") return "";
+    if (holds(import_node_path14.default.join(root, here))) return here;
+    if (here === "") return null;
     dir = import_node_path14.default.posix.dirname(dir);
   }
+}
+function hasMarker(markers) {
+  return (dir) => markers.some((m) => (0, import_node_fs13.existsSync)(import_node_path14.default.join(dir, m)));
+}
+var isPackage = hasMarker(["package.json"]);
+function hasTestScript(dir) {
+  return Boolean(readPackage(dir).scripts?.test);
+}
+function groupDir(root, rel, kind) {
+  if (kind === "node") {
+    return nearest(root, rel, hasTestScript) ?? nearest(root, rel, isPackage) ?? "";
+  }
+  if (kind === "python") return nearest(root, rel, hasMarker(PYTHON_MARKERS)) ?? "";
+  return "";
 }
 function groupFiles(root, files) {
   const groups = /* @__PURE__ */ new Map();
   for (const rel of files) {
     const kind = kindOf(rel);
-    const dir = kind === "node" ? nearest(root, rel, ["package.json"]) : kind === "python" ? nearest(root, rel, PYTHON_MARKERS) : "";
+    const dir = groupDir(root, rel, kind);
     const key2 = `${kind}\0${dir}`;
     const group = groups.get(key2) ?? { dir, kind, files: [] };
     group.files.push(dir === "" ? rel : import_node_path14.default.posix.relative(dir, rel));
@@ -1197,6 +1247,13 @@ function packageManager(root) {
   if ((0, import_node_fs13.existsSync)(import_node_path14.default.join(root, "pnpm-lock.yaml"))) return "pnpm";
   if ((0, import_node_fs13.existsSync)(import_node_path14.default.join(root, "yarn.lock"))) return "yarn";
   return "npm";
+}
+var NO_TEST_SCRIPT = "package.json has no test script";
+function testPlan(root, group, override) {
+  if (override !== null) return { command: override };
+  if (group.kind !== "node") return { command: null };
+  if (!hasTestScript(import_node_path14.default.join(root, group.dir))) return { skip: NO_TEST_SCRIPT };
+  return { command: `${packageManager(root)} test` };
 }
 function step(argv, meaning = argv) {
   return { argv, label: meaning.map((p) => import_node_path14.default.isAbsolute(p) ? import_node_path14.default.basename(p) : p).join(" ") };
@@ -1216,13 +1273,13 @@ function resolvesFrom(dir, request) {
     return false;
   }
 }
-function nodePlan(groupDir, pm) {
-  const pkg = readPackage(groupDir);
+function nodePlan(groupDir2, pm) {
+  const pkg = readPackage(groupDir2);
   const scripts = pkg.scripts ?? {};
   if (scripts.coverage) return { steps: [step([pm, "run", "coverage"])] };
   const usesVitest = Boolean(pkg.dependencies?.vitest ?? pkg.devDependencies?.vitest) || /\bvitest\b/.test(scripts.test ?? "");
   if (usesVitest) {
-    if (!resolvesFrom(groupDir, "@vitest/coverage-v8/package.json")) {
+    if (!resolvesFrom(groupDir2, "@vitest/coverage-v8/package.json")) {
       return {
         skip: "vitest without @vitest/coverage-v8 resolvable from this package; install it to score coverage"
       };
@@ -1241,7 +1298,7 @@ function nodePlan(groupDir, pm) {
       ]
     };
   }
-  if (!scripts.test) return { skip: "package.json has no test script" };
+  if (!scripts.test) return { skip: NO_TEST_SCRIPT };
   return {
     steps: [
       step([
@@ -1259,9 +1316,9 @@ function nodePlan(groupDir, pm) {
     ]
   };
 }
-function pythonInterpreter(groupDir) {
+function pythonInterpreter(groupDir2) {
   for (const venv of [".venv", "venv"]) {
-    const py = import_node_path14.default.join(groupDir, venv, "bin", "python");
+    const py = import_node_path14.default.join(groupDir2, venv, "bin", "python");
     if ((0, import_node_fs13.existsSync)(py)) return py;
   }
   return resolveOnPath("python3", process.env);
@@ -1281,21 +1338,21 @@ var PYTEST_PLUGINS_OFF = [
   ["pytest_cov", ["--no-cov"]],
   ["xdist", ["-n", "0"]]
 ];
-function pytestRunner(py, groupDir) {
+function pytestRunner(py, groupDir2) {
   return [
     "pytest",
-    ...PYTEST_PLUGINS_OFF.filter(([plugin]) => canImport(py, plugin, groupDir)).flatMap(
+    ...PYTEST_PLUGINS_OFF.filter(([plugin]) => canImport(py, plugin, groupDir2)).flatMap(
       ([plugin, off]) => ["-p", plugin, ...off]
     )
   ];
 }
-function pythonPlan(groupDir) {
-  const py = pythonInterpreter(groupDir);
+function pythonPlan(groupDir2) {
+  const py = pythonInterpreter(groupDir2);
   if (py === null) return { skip: "no python3 on PATH" };
-  if (!canImport(py, "coverage", groupDir)) {
+  if (!canImport(py, "coverage", groupDir2)) {
     return { skip: `coverage is not installed in ${py}; install coverage there to score coverage` };
   }
-  const runner = canImport(py, "pytest", groupDir) ? pytestRunner(py, groupDir) : ["unittest", "discover"];
+  const runner = canImport(py, "pytest", groupDir2) ? pytestRunner(py, groupDir2) : ["unittest", "discover"];
   const data = `--data-file=${PYTHON_REPORT_DIR}/.coverage`;
   return {
     steps: [
@@ -1315,20 +1372,20 @@ function findLcov(dir) {
     (f) => import_node_path14.default.basename(f) === "lcov.info"
   );
 }
-function hasLcovReport(groupDir) {
-  return findLcov(import_node_path14.default.join(groupDir, "target", "coverage")) || findLcov(import_node_path14.default.join(groupDir, "coverage"));
+function hasLcovReport(groupDir2) {
+  return findLcov(import_node_path14.default.join(groupDir2, "target", "coverage")) || findLcov(import_node_path14.default.join(groupDir2, "coverage"));
 }
-function runCoverage(groupDir, plan) {
+function runCoverage(groupDir2, plan) {
   for (const { argv, label } of plan.steps) {
     const [bin, ...args] = argv;
     const resolved = import_node_path14.default.isAbsolute(bin) ? bin : resolveOnPath(bin, process.env);
     if (resolved === null) return `${bin} is not on PATH`;
-    const res = (0, import_node_child_process7.spawnSync)(resolved, args, { cwd: groupDir, stdio: "ignore" });
+    const res = (0, import_node_child_process7.spawnSync)(resolved, args, { cwd: groupDir2, stdio: "ignore", env: noInstallEnv() });
     throwIfInterrupted(res);
     if (res.status !== 0)
       return `coverage command \`${label}\` exited ${res.status ?? "by signal"}`;
   }
-  if (!hasLcovReport(groupDir)) return `coverage command \`${plan.label}\` produced no lcov.info`;
+  if (!hasLcovReport(groupDir2)) return `coverage command \`${plan.label}\` produced no lcov.info`;
   return null;
 }
 
@@ -1705,7 +1762,7 @@ function inGroup(group, body) {
     throw new Error(`${group.dir}: ${err.message}`);
   }
 }
-function selectSites(tool, root, groups, changed, maxMutants, check) {
+function selectSites(tool, root, groups, changed, maxMutants, refuse, check) {
   const entries = groups.flatMap((group) => {
     const own = new Map(
       group.files.map((f) => [f, changed.get(repoPath(group, f)) ?? /* @__PURE__ */ new Set()])
@@ -1715,9 +1772,9 @@ function selectSites(tool, root, groups, changed, maxMutants, check) {
   });
   entries.sort((a, b) => byPath(a.at, b.at) || a.site.line - b.site.line);
   const named = (group, file) => inGroup(group, () => check(group, file));
-  return walkSites(groups, entries, maxMutants, named);
+  return walkSites(groups, entries, maxMutants, refuse, named);
 }
-function walkSites(groups, entries, maxMutants, check) {
+function walkSites(groups, entries, maxMutants, refuse, check) {
   const out = new Map(
     groups.map((g) => [
       g,
@@ -1738,6 +1795,17 @@ function walkSites(groups, entries, maxMutants, check) {
   for (const e of entries) {
     const walk = out.get(e.group);
     walk.sites.push(e.site);
+    if (!rejected.has(e.at)) {
+      const refused = refuse(e.group, e.site.file);
+      if (refused !== null) {
+        rejected.set(e.at, true);
+        walk.notMeasured.push(refused);
+      }
+    }
+    if (rejected.get(e.at)) {
+      walk.unmeasured.push(e.site);
+      continue;
+    }
     const onLastLine = lastAt === e.at && lastLine === e.site.line;
     if (maxMutants !== null && taken >= maxMutants && !onLastLine) {
       walk.notSelected.push(e.site);
@@ -1746,12 +1814,12 @@ function walkSites(groups, entries, maxMutants, check) {
     if (!rejected.has(e.at)) {
       const verdict = check(e.group, e.site.file);
       rejected.set(e.at, "rejected" in verdict);
-      if ("rejected" in verdict) walk.notMeasured.push(verdict.rejected);
-      else walk.passed.set(e.site.file, verdict.passed);
-    }
-    if (rejected.get(e.at)) {
-      walk.unmeasured.push(e.site);
-      continue;
+      if ("rejected" in verdict) {
+        walk.notMeasured.push(verdict.rejected);
+        walk.unmeasured.push(e.site);
+        continue;
+      }
+      walk.passed.set(e.site.file, verdict.passed);
     }
     walk.selected.push(e.site);
     taken++;
@@ -1832,7 +1900,7 @@ function coverageCounts(coverages) {
 }
 var COVERAGE_HEADING = {
   crapper: { ready: (command) => `coverage: ${command}`, without: "complexity only" },
-  mutator: { ready: () => "uncovered lines skipped", without: "every site run" }
+  mutator: { ready: () => "uncovered lines skipped", without: "no line skipped" }
 };
 function coverageHeading(name, coverage) {
   const { ready, without } = COVERAGE_HEADING[name];
@@ -1846,27 +1914,34 @@ function onlyName(dir) {
 }
 function beforeRun(tool, root, base, groups) {
   return withSnapshot(root, base, (snap) => {
-    const out = /* @__PURE__ */ new Map();
-    for (const group of groups) {
+    const complexity = (group) => {
       const dir = import_node_path20.default.join(snap, group.dir);
       const files = group.files.filter((f) => (0, import_node_fs17.existsSync)(import_node_path20.default.join(dir, f)));
-      const entries = files.length > 0 ? runCrapper(tool, dir, files, false) : [];
-      out.set(group, beforeComplexity(entries));
-    }
-    return out;
+      return beforeComplexity(scoreFiles(tool, dir, files, null));
+    };
+    return new Map(groups.map((g) => [g, complexity(g)]));
   });
 }
+function namesakes(root, group) {
+  const under = repoPath(group, "");
+  const own = new Set(group.files);
+  const names = new Set(group.files.map((f) => import_node_path20.default.posix.basename(f)));
+  return trackedFiles(root).filter((f) => f.startsWith(under) && names.has(import_node_path20.default.posix.basename(f))).map((f) => f.slice(under.length)).filter((f) => !own.has(f));
+}
+function scoreGroup(tool, root, group, coverage) {
+  const others = coverage.kind === "ready" ? namesakes(root, group) : null;
+  return scoreFiles(tool, import_node_path20.default.join(root, group.dir), group.files, others);
+}
+function placeIn(group) {
+  return (e) => `${repoPath(group, e.file)}:${e.start}`;
+}
 function crapperGroup(tool, root, base, group, before, coverage) {
-  const dir = import_node_path20.default.join(root, group.dir);
-  const after = runCrapper(tool, dir, group.files, coverage.kind === "ready");
-  const spans = functionSpans(tool, dir, group.files);
   const hits = judge(
-    after,
+    scoreGroup(tool, root, group, coverage),
     before,
-    spans,
     (file) => changedRanges(root, base, repoPath(group, file))
   );
-  const lines2 = hits.map((h) => renderJudged(h, (s) => `${repoPath(group, s.file)}:${s.start}`));
+  const lines2 = hits.map((h) => renderJudged(h, placeIn(group)));
   return lines2.length > 0 ? lines2.join("\n") : "No new or touched function crosses the bar.";
 }
 function groupSection(name, group, coverage, text) {
@@ -1934,16 +2009,16 @@ function survivorLines(group, outcomes) {
   return survivors.map((s) => renderSurvivor(s, `${repoPath(group, s.file)}:${s.line}`)).join("\n");
 }
 function auditMutator(root, groups, tool, coverageOf) {
-  const pm = packageManager(root);
   return eachGroup("mutator", groups, tool, coverageOf, (group, coverage) => {
-    const testCommand = group.kind === "node" ? `${pm} test` : null;
+    const plan = testPlan(root, group, null);
+    if ("skip" in plan) return untestedText(plan.skip);
     const outcomes = runMutator(
       tool,
       import_node_path20.default.join(root, group.dir),
       group.files,
       coverage.kind === "ready",
       {
-        testCommand,
+        testCommand: plan.command,
         lines: null,
         maxWorkers: null
       }
@@ -1952,13 +2027,13 @@ function auditMutator(root, groups, tool, coverageOf) {
   }).text;
 }
 function auditCrapper(root, groups, tool, coverageOf) {
-  return eachGroup("crapper", groups, tool, coverageOf, (group, coverage) => {
-    const dir = import_node_path20.default.join(root, group.dir);
-    return renderOverBar(runCrapper(tool, dir, group.files, coverage.kind === "ready"), {
-      spans: functionSpans(tool, dir, group.files),
-      where: (s) => `${repoPath(group, s.file)}:${s.start}`
-    });
-  }).text;
+  return eachGroup(
+    "crapper",
+    groups,
+    tool,
+    coverageOf,
+    (group, coverage) => renderOverBar(scoreGroup(tool, root, group, coverage), placeIn(group))
+  ).text;
 }
 function changedLinesOf(root, base, groups) {
   const lines2 = /* @__PURE__ */ new Map();
@@ -1982,20 +2057,41 @@ var NOT_MEASURED = {
   baseline: "not measured: tests fail in mutator's worker without a mutant",
   unseen: "not measured: no test sees this file in mutator's worker"
 };
+function untestedText(why) {
+  return `not measured: ${why}`;
+}
 function fileLines(group, file, text) {
   const [first, ...rest] = text.split("\n");
   return [`- ${repoPath(group, file)}: ${first}`, ...rest.map((l) => `    ${l}`)];
 }
 function notMeasuredText(n) {
+  if (n.kind === "untested") return untestedText(n.why);
   return n.tail === "" ? NOT_MEASURED[n.kind] : `${NOT_MEASURED[n.kind]}
 ${n.tail}`;
+}
+function testPlans(root, groups, override) {
+  const plans = new Map(groups.map((g) => [g, testPlan(root, g, override)]));
+  return (group) => plans.get(group);
+}
+function refuseUntested(planOf) {
+  return (group, file) => {
+    const plan = planOf(group);
+    return "skip" in plan ? { file, kind: "untested", why: plan.skip } : null;
+  };
+}
+function testCommandText(plan) {
+  if ("skip" in plan) return "none";
+  return plan.command === null ? "mutator's default for the language" : `\`${plan.command}\``;
 }
 function mutantTestsText(t) {
   return t.kind === "covering" ? `${count(t.files, "covering test file")}, then the whole suite to confirm a survivor` : `the whole suite: ${t.why}`;
 }
 function unitMutator(root, groups, changed, opts, tool, coverageOf) {
-  const pm = packageManager(root);
-  const testCommandOf = (group) => opts.testCommand ?? (group.kind === "node" ? `${pm} test` : null);
+  const planOf = testPlans(root, groups, opts.testCommand);
+  const testCommandOf = (group) => {
+    const plan = planOf(group);
+    return "skip" in plan ? null : plan.command;
+  };
   let filesFailed = 0;
   let filesNotMeasured = 0;
   const selection = selectSites(
@@ -2004,6 +2100,7 @@ function unitMutator(root, groups, changed, opts, tool, coverageOf) {
     groups,
     changed,
     opts.maxMutants,
+    refuseUntested(planOf),
     (group, file) => checkFile(tool, import_node_path20.default.join(root, group.dir), file, testCommandOf(group))
   );
   const parts = groups.map((group) => {
@@ -2030,7 +2127,7 @@ function unitMutator(root, groups, changed, opts, tool, coverageOf) {
       return "outcomes" in r && r.outcomes.length > 0 && t !== void 0 ? fileLines(group, r.file, mutantTestsText(t)) : [];
     });
     const facts = [
-      `Test command: ${testCommand === null ? "mutator's default for the language" : `\`${testCommand}\``} \xB7 Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
+      `Test command: ${testCommandText(planOf(group))} \xB7 Coverage command: ${coverage.kind === "none" ? "none" : `\`${coverage.command}\``}`,
       `Sites on changed lines: ${sel.sites.length} \xB7 run: ${outcomes.length} \xB7 not run (uncovered): ${uncovered}${failedSites > 0 ? ` \xB7 failed: ${failedSites}` : ""} \xB7 not measured: ${sel.unmeasured.length} \xB7 not selected (--max-mutants): ${sel.notSelected.length}`,
       "",
       survivorLines(group, outcomes)
@@ -2076,7 +2173,7 @@ function unitCrapper(root, base, groups, tool, coverageOf) {
     groups,
     tool,
     coverageOf,
-    (group, coverage) => crapperGroup(tool, root, base, group, before.get(group) ?? /* @__PURE__ */ new Map(), coverage)
+    (group, coverage) => crapperGroup(tool, root, base, group, before.get(group), coverage)
   );
   if (reported.length === 0) return { outcome: { state: "failed" }, text };
   return {
@@ -2142,7 +2239,16 @@ function runPlan(cwd, baseRef, opts) {
     let checkRuns = 0;
     const changed = changedLinesOf(root, base, groups);
     const cap = opts.maxMutants;
-    const selection = selectSites(mutator, root, groups, changed, cap, () => ({ passed: null }));
+    const planOf = testPlans(root, groups, opts.testCommand);
+    const selection = selectSites(
+      mutator,
+      root,
+      groups,
+      changed,
+      cap,
+      refuseUntested(planOf),
+      () => ({ passed: null })
+    );
     const picked = (n, groupLine) => cap === null ? "" : ` ${n} selected${groupLine ? ` (--max-mutants ${cap})` : ""},`;
     for (const group of groups) {
       const sel = selection.get(group);
@@ -2157,8 +2263,10 @@ function runPlan(cwd, baseRef, opts) {
       allRounds += cost.rounds;
       const groupChecks = sel.passed.size * OVERLAY_CHECK_RUNS;
       checkRuns += groupChecks;
+      const plan = planOf(group);
+      const untested = "skip" in plan ? `, ${untestedText(plan.skip)}` : "";
       lines2.push(
-        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}`
+        `- ${onlyName(group.dir)} (${group.kind}): ${sel.sites.length} on changed lines,${picked(sel.selected.length, true)} ${count(cost.rounds, "round")}, ${count(groupChecks, "check run")}${untested}`
       );
       for (const f of files) {
         const own = sel.sites.filter((s) => s.file === f.file).length;
@@ -2274,7 +2382,7 @@ ${DRYER_SCOPE_NOTE}`;
   const complexity = attemptText(
     tools.crapper,
     (tool) => withSnapshot(root, head, (dir) => {
-      const entries = runCrapper(tool, dir, [], false);
+      const entries = runCrapper(tool, dir);
       copyFrom(dir, ".metrics/crap.edn", import_node_path20.default.join(outDir, "crap.edn"));
       return renderOverBar(entries);
     })
@@ -2815,7 +2923,8 @@ function printUsage() {
       "  companion metrics --base <ref> --out <file> [--only <dir>]",
       "                    [--test-command <cmd>] [--coverage-command <cmd>]",
       "                    [--max-workers <n>] [--max-mutants <n>]",
-      "  companion metrics --base <ref> --plan [--only <dir>] [--coverage-command <cmd>]",
+      "  companion metrics --base <ref> --plan [--only <dir>]",
+      "                    [--test-command <cmd>] [--coverage-command <cmd>]",
       "                    [--max-workers <n>] [--max-mutants <n>]",
       "  companion metrics --audit --out <dir> [--run-tests]",
       "  companion store [targetDir]",
@@ -2830,6 +2939,10 @@ function printUsage() {
       "  item-rows   Print the current item-store shape, the items to migrate and their membership and nested-milestone rows",
       "",
       "metrics with --base (a unit's changed files):",
+      "  A JavaScript or TypeScript file is measured from the dir of the nearest package.json",
+      "  at or above it with a `test` script: coverage and mutator run there, and --only names",
+      "  it. When none has one, it is the nearest package.json, and without --test-command its",
+      "  files are listed as not measured.",
       "  mutator runs only the mutation sites on lines <base>...HEAD added or modified.",
       "  Each file is first checked in a worker mutator builds: a file whose tests fail",
       "  there without a mutant, or that no test sees there, is listed as not measured",
@@ -2839,6 +2952,9 @@ function printUsage() {
       "  the whole suite only when they leave it alive. Otherwise its mutants run the whole",
       "  suite; the facts file says which, per file. Failing files and test counts are read",
       "  from node --test, vitest and pytest output.",
+      "  A test that imports a file by its package name (`@scope/pkg`), not a relative path,",
+      "  loads the checkout's copy and never sees its mutants: a file only such tests reach is",
+      "  listed as not measured, and a mutant only they would kill can read as a survivor.",
       "  --plan                  Print per group and file the sites on changed lines,",
       "                          mutator's workers and rounds for them (honouring",
       "                          --max-workers) and the check's runs, the cores and the load",
@@ -2858,7 +2974,8 @@ function printUsage() {
       "  --max-mutants <n>       Run the first n changed-line sites by file, then line,",
       "                          finishing the last line; a file the check rejects takes",
       "                          none of n, and the files after the cap go unchecked, their",
-      "                          sites listed as not selected",
+      "                          sites listed as not selected; a file with no test command is",
+      "                          listed as not measured wherever it falls",
       "",
       "metrics facts file:",
       "  With --base, a `Tools:` line under the `Base:` line gives dryer, crapper and",

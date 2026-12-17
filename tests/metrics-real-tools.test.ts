@@ -1,20 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { run as initRun } from "../scripts/lib/init-ignore.mjs";
 import { toolClone, venvPython } from "../scripts/lib/tools.mjs";
-import { isolate, outerLocation } from "./isolate.ts";
 import {
   fakeBin,
   installCrapper,
@@ -32,14 +23,11 @@ import {
   write,
   writeExecutable,
 } from "./metrics-harness.ts";
+import { GRAMMAR_HOME, linkRealTool, realTool } from "./real-tools.ts";
+
+const REAL_MUTATOR = realTool("mutator", (name) => venvPython(toolClone(name)));
 
 const OVERLAY_SCRIPT = path.resolve(import.meta.dirname, "../src/lib/metrics/overlay-check.py");
-
-const restore = isolate(outerLocation());
-const REAL_MUTATOR_PYTHON = venvPython(toolClone("mutator"));
-restore();
-
-const NO_REAL_MUTATOR = existsSync(REAL_MUTATOR_PYTHON) ? false : "mutator is not installed";
 
 /** Run dirs left under a group's target/mutation-workers. */
 function runDirs(root: string): string[] {
@@ -48,14 +36,14 @@ function runDirs(root: string): string[] {
 }
 
 test("the real overlay check reads a worker baseline, a canary, and an unseen file even behind a static step, leaving no run dir", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const root = tempDir("harry-overlay-");
   write(root, "package.json", "{}\n");
   write(root, "src/a.js", "module.exports = 1;\n");
   write(root, "dist/x.txt", "built\n");
   const check = (command: string) => {
-    const res = spawnSync(REAL_MUTATOR_PYTHON, [OVERLAY_SCRIPT, root, "src/a.js", command], {
+    const res = spawnSync(REAL_MUTATOR.python, [OVERLAY_SCRIPT, root, "src/a.js", command], {
       cwd: os.tmpdir(),
       encoding: "utf8",
     });
@@ -81,7 +69,7 @@ test("the real overlay check reads a worker baseline, a canary, and an unseen fi
 });
 
 test("in mutator's worker a CLI test over the harness loads the worker's src, not the checkout's", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const repoRoot = path.resolve(import.meta.dirname, "..");
   const fixture = tempDir("harry-overlay-harness-");
@@ -106,7 +94,7 @@ test("in mutator's worker a CLI test over the harness loads the worker's src, no
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
 
   const res = spawnSync(
-    REAL_MUTATOR_PYTHON,
+    REAL_MUTATOR.python,
     [OVERLAY_SCRIPT, fixture, "src/commands/metrics.ts", command],
     { cwd: os.tmpdir(), encoding: "utf8", env },
   );
@@ -139,15 +127,15 @@ const CANARY_ROWS: {
 }[] = [
   {
     language: "python",
-    skip: NO_REAL_MUTATOR,
+    skip: REAL_MUTATOR.absent,
     files: { "pkg/b.py": "def f():\n    return 1\n", "e305.py": E305 },
     file: "pkg/b.py",
-    loads: `"${REAL_MUTATOR_PYTHON}" -c "import sys; sys.path.insert(0, 'pkg'); import b"`,
-    checksOnly: `"${REAL_MUTATOR_PYTHON}" -m py_compile pkg/b.py && "${REAL_MUTATOR_PYTHON}" e305.py pkg/b.py`,
+    loads: `"${REAL_MUTATOR.python}" -c "import sys; sys.path.insert(0, 'pkg'); import b"`,
+    checksOnly: `"${REAL_MUTATOR.python}" -m py_compile pkg/b.py && "${REAL_MUTATOR.python}" e305.py pkg/b.py`,
   },
   {
     language: "go",
-    skip: NO_REAL_MUTATOR || (HOST_GO === "" ? "no go on PATH" : false),
+    skip: REAL_MUTATOR.absent || (HOST_GO === "" ? "no go on PATH" : false),
     files: {
       "go.mod": "module m\n\ngo 1.21\n",
       "pkg/b.go": "package pkg\n\nfunc F() int { return 1 }\n",
@@ -167,7 +155,7 @@ for (const row of CANARY_ROWS) {
     const root = tempDir("harry-overlay-row-");
     for (const [rel, text] of Object.entries(row.files)) write(root, rel, text);
     const check = (command: string) => {
-      const res = spawnSync(REAL_MUTATOR_PYTHON, [OVERLAY_SCRIPT, root, row.file, command], {
+      const res = spawnSync(REAL_MUTATOR.python, [OVERLAY_SCRIPT, root, row.file, command], {
         cwd: os.tmpdir(),
         encoding: "utf8",
       });
@@ -188,7 +176,7 @@ for (const row of CANARY_ROWS) {
 /** Runs `code` in mutator's venv python with the helper's globals loaded as `m` (runpy, so main() does not run). */
 function withHelper(code: string, args: string[], input = "") {
   const prelude = "import json, runpy, sys\nm = runpy.run_path(sys.argv[1])\n";
-  return spawnSync(REAL_MUTATOR_PYTHON, ["-c", prelude + code, OVERLAY_SCRIPT, ...args], {
+  return spawnSync(REAL_MUTATOR.python, ["-c", prelude + code, OVERLAY_SCRIPT, ...args], {
     cwd: os.tmpdir(),
     encoding: "utf8",
     input,
@@ -196,7 +184,7 @@ function withHelper(code: string, args: string[], input = "") {
 }
 
 test("a language crapper names with no canary row fails the check, naming it, with no run and no target/", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const root = tempDir("harry-overlay-kt-");
   write(root, "src/a.kt", "fun a() = 1\n");
@@ -214,7 +202,7 @@ test("a language crapper names with no canary row fails the check, naming it, wi
 });
 
 test("every language the installed crapper names has a canary row or is a named syntax-canary language", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const res = withHelper(
     'print(json.dumps({"syntax": sorted(m["SYNTAX_LANGUAGES"]), "known": sorted(set(m["CANARIES"]) | m["SYNTAX_LANGUAGES"]), "crapper": sorted(set(m["ensure_crapper"]().discover.EXTENSIONS.values()))}))\n',
@@ -291,7 +279,7 @@ ERROR tests/test_load.py - RuntimeError: canary
 
 for (const { runner, output, files } of RUNNER_OUTPUT) {
   test(`the failing test files are read from ${runner} output, each once and none that passed`, {
-    skip: NO_REAL_MUTATOR,
+    skip: REAL_MUTATOR.absent,
   }, () => {
     const where = tempDir("harry-failing-");
     for (const rel of [...files, "tests/other.test.ts", "src/a.ts"]) write(where, rel, "");
@@ -302,7 +290,7 @@ for (const { runner, output, files } of RUNNER_OUTPUT) {
 
 for (const reporter of ["spec", "tap"]) {
   test(`the failing test files are read from node --test's ${reporter} output, each once and none that passed`, {
-    skip: NO_REAL_MUTATOR,
+    skip: REAL_MUTATOR.absent,
   }, () => {
     const where = tempDir("harry-failing-node-");
     write(where, "t/load.test.mjs", 'throw new Error("canary");\n');
@@ -374,13 +362,13 @@ const TOTALS: { name: string; output: string; total: number | null }[] = [
 ];
 
 for (const { name, output, total } of TOTALS) {
-  test(`the tests run are counted from ${name}`, { skip: NO_REAL_MUTATOR }, () => {
+  test(`the tests run are counted from ${name}`, { skip: REAL_MUTATOR.absent }, () => {
     assert.equal(testsRun(output), total);
   });
 }
 
 test("a named file that is missing, outside the dir or read as an option is never listed", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const where = tempDir("harry-failing-none-");
   write(where, "in/kept.py", "");
@@ -401,7 +389,7 @@ test("a named file that is missing, outside the dir or read as an option is neve
 });
 
 test("a file named by its path in the checkout, the worker's symlink resolved, is listed by its path in the worker", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const root = tempDir("harry-failing-root-");
   const worker = path.join(root, "target/mutation-workers/run-1/worker-0");
@@ -421,7 +409,7 @@ function coveringTests(script: string, files: Record<string, string> = {}) {
   write(root, "run.sh", script);
   for (const [rel, text] of Object.entries(files)) write(root, rel, text);
   const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const res = spawnSync(REAL_MUTATOR_PYTHON, [OVERLAY_SCRIPT, root, "src/a.mjs", "sh run.sh"], {
+  const res = spawnSync(REAL_MUTATOR.python, [OVERLAY_SCRIPT, root, "src/a.mjs", "sh run.sh"], {
     cwd: os.tmpdir(),
     encoding: "utf8",
     env,
@@ -440,7 +428,7 @@ const timed = (trial: number) =>
   `${NAMES_ONE}\nif [ $# -eq 0 ]; then sleep 1; echo "# tests 9"; else sleep ${trial}; echo "# tests 1"; fi\n`;
 
 test("a list that passes on its own, runs fewer tests and takes at most half the time comes first, the whole suite confirming", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const tests = coveringTests(timed(0));
 
@@ -504,7 +492,7 @@ const WHOLE_SUITE: {
 ];
 
 for (const { name, script, files, why } of WHOLE_SUITE) {
-  test(`${name} leaves the whole suite, saying why`, { skip: NO_REAL_MUTATOR }, () => {
+  test(`${name} leaves the whole suite, saying why`, { skip: REAL_MUTATOR.absent }, () => {
     const tests = coveringTests(script, files);
 
     assert.deepEqual(Object.keys(tests), ["why"]);
@@ -518,7 +506,7 @@ for (const { name, script, files, why } of WHOLE_SUITE) {
  * test files every mutant reached.
  */
 test("with the real mutator a killed mutant runs only the covering tests, and one only another test kills is no survivor", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const log = path.join(tempDir("harry-covering-log-"), "runs.jsonl");
   const logs = (name: string) =>
@@ -541,7 +529,7 @@ test("sum", () => assert.equal(sum(1, 2), 3));
 `,
       "t/b.test.mjs": `${logs("b")}test("above", async () => {
   const startup = Date.now() - fs.statSync(process.env.RUN_LOG + ".start").mtimeMs;
-  await new Promise((r) => setTimeout(r, Math.max(1500, 4 * startup)));
+  await new Promise((r) => setTimeout(r, Math.max(4000, 4 * startup)));
   assert.match(source, /a > b/);
 });
 `,
@@ -549,13 +537,11 @@ test("sum", () => assert.equal(sum(1, 2), 3));
     { "src/x.mjs": source },
   );
   const home = tempDir("harry-metrics-home-");
-  const tools = path.join(home, ".claude/harry/tools");
-  mkdirSync(tools, { recursive: true });
-  symlinkSync(path.resolve(REAL_MUTATOR_PYTHON, "../../.."), path.join(tools, "mutator"));
+  linkRealTool(home, REAL_MUTATOR);
 
   const run = runMetrics(repo, home, {
     extra: ["--test-command", "sh t.sh", "--max-workers", "1"],
-    env: { RUN_LOG: log, NODE_TEST_CONTEXT: undefined },
+    env: { ...GRAMMAR_HOME, RUN_LOG: log, NODE_TEST_CONTEXT: undefined },
   });
 
   assert.equal(run.status, 0, run.stderr);
@@ -583,7 +569,7 @@ test("sum", () => assert.equal(sum(1, 2), 3));
 });
 
 test("a run with the real overlay check leaves git status and target/ as they were", {
-  skip: NO_REAL_MUTATOR,
+  skip: REAL_MUTATOR.absent,
 }, () => {
   const repo = makeRepo(
     { "package.json": PKG },
@@ -592,7 +578,7 @@ test("a run with the real overlay check leaves git status and target/ as they we
   const home = mutatorHome();
   writeExecutable(
     path.join(home, ".claude/harry/tools/mutator/.venv/bin/python"),
-    `#!/bin/sh\nexec "${REAL_MUTATOR_PYTHON}" "$@"\n`,
+    `#!/bin/sh\nexec "${REAL_MUTATOR.python}" "$@"\n`,
   );
   const before = status(repo);
 

@@ -16,6 +16,12 @@ export type ChangedLines = Map<string, Set<number>>;
  */
 export type Check<R, P> = (group: Group, file: string) => { rejected: R } | { passed: P };
 
+/**
+ * The record of a file no test command can run, null for any other. It is known without a
+ * check, so the cap hides none of these files.
+ */
+export type Refuse<R> = (group: Group, file: string) => R | null;
+
 /** One changed-line site and the group it belongs to. */
 export interface Entry {
   group: Group;
@@ -33,11 +39,11 @@ export interface Walk<R, P> {
    * the first n of them, finishing the last line.
    */
   selected: Site[];
-  /** The sites of the files the check rejected. */
+  /** The sites of the files refused, or rejected by the check. */
   unmeasured: Site[];
   /** The sites the cap left out, in files never checked or that passed. */
   notSelected: Site[];
-  /** The check's record for each file it rejected, in walk order. */
+  /** The record for each file refused, or rejected by the check, in walk order. */
   notMeasured: R[];
   /** What the check passed on for each file it passed, by group-relative file. */
   passed: Map<string, P>;
@@ -69,6 +75,7 @@ export function selectSites<R, P>(
   groups: Group[],
   changed: ChangedLines,
   maxMutants: number | null,
+  refuse: Refuse<R>,
   check: Check<R, P>,
 ): Map<Group, Walk<R, P>> {
   const entries = groups.flatMap((group) => {
@@ -80,7 +87,7 @@ export function selectSites<R, P>(
   });
   entries.sort((a, b) => byPath(a.at, b.at) || a.site.line - b.site.line);
   const named: Check<R, P> = (group, file) => inGroup(group, () => check(group, file));
-  return walkSites(groups, entries, maxMutants, named);
+  return walkSites(groups, entries, maxMutants, refuse, named);
 }
 
 /**
@@ -90,12 +97,14 @@ export function selectSites<R, P>(
  * and take none of the cap; a passing file's sites are selected. Under `maxMutants`
  * it selects no more once n are selected, finishing the last line reached whole,
  * since mutator selects by line; every later site is recorded not selected and its
- * file never checked. A check that errors throws.
+ * file never checked. A refused file is never checked either: wherever it stands, its
+ * sites are unmeasured and take none of the cap. A check that errors throws.
  */
 export function walkSites<R, P>(
   groups: Group[],
   entries: Entry[],
   maxMutants: number | null,
+  refuse: Refuse<R>,
   check: Check<R, P>,
 ): Map<Group, Walk<R, P>> {
   const out = new Map<Group, Walk<R, P>>(
@@ -119,6 +128,17 @@ export function walkSites<R, P>(
   for (const e of entries) {
     const walk = out.get(e.group) as Walk<R, P>;
     walk.sites.push(e.site);
+    if (!rejected.has(e.at)) {
+      const refused = refuse(e.group, e.site.file);
+      if (refused !== null) {
+        rejected.set(e.at, true);
+        walk.notMeasured.push(refused);
+      }
+    }
+    if (rejected.get(e.at)) {
+      walk.unmeasured.push(e.site);
+      continue;
+    }
     const onLastLine = lastAt === e.at && lastLine === e.site.line;
     if (maxMutants !== null && taken >= maxMutants && !onLastLine) {
       walk.notSelected.push(e.site);
@@ -127,12 +147,12 @@ export function walkSites<R, P>(
     if (!rejected.has(e.at)) {
       const verdict = check(e.group, e.site.file);
       rejected.set(e.at, "rejected" in verdict);
-      if ("rejected" in verdict) walk.notMeasured.push(verdict.rejected);
-      else walk.passed.set(e.site.file, verdict.passed);
-    }
-    if (rejected.get(e.at)) {
-      walk.unmeasured.push(e.site);
-      continue;
+      if ("rejected" in verdict) {
+        walk.notMeasured.push(verdict.rejected);
+        walk.unmeasured.push(e.site);
+        continue;
+      }
+      walk.passed.set(e.site.file, verdict.passed);
     }
     walk.selected.push(e.site);
     taken++;

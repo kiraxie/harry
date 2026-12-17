@@ -22,6 +22,7 @@ import {
   pmCalls,
   runMetrics,
   runPlan,
+  scorerCalls,
   status,
   tempDir,
   toolSection,
@@ -201,6 +202,8 @@ test("crapper lists new functions at CRAP >= 10 and touched ones that got worse,
     "function stillBad() {}",
     "// crap fine 2 1",
     "function fine() {}",
+    "// crap atBar 10 1",
+    "function atBar() {}",
     "",
   ].join("\n");
   const after = before
@@ -209,13 +212,14 @@ test("crapper lists new functions at CRAP >= 10 and touched ones that got worse,
       "// crap rose 5 1\nfunction rose() { if (x) {} }",
     )
     .replace("function stillBad() {}", "function stillBad() { /* edited */ }")
-    .replace("function fine() {}", "function fine() { /* edited */ }");
+    .replace("function fine() {}", "function fine() { /* edited */ }")
+    .replace("function atBar() {}", "function atBar() { /* edited */ }");
   const repo = makeRepo(
     { "package.json": PKG, "src/a.ts": before },
     {
       "src/a.ts": after,
       "src/n.ts":
-        "// crap newHigh 3 0\nfunction newHigh() {}\n// crap newLow 3 1\nfunction newLow() {}\n",
+        "// crap newHigh 3 0\nfunction newHigh() {}\n// crap newLow 3 1\nfunction newLow() {}\n// crap newAtBar 10 1\nfunction newAtBar() {}\n",
     },
   );
   const home = tempDir("harry-metrics-home-");
@@ -226,15 +230,42 @@ test("crapper lists new functions at CRAP >= 10 and touched ones that got worse,
   assert.equal(run.status, 0, run.stderr);
   const crapper = toolSection(run.facts, "crapper");
   const listed = [...crapper.matchAll(/^- (new|touched) `(\w+)`/gm)].map((m) => `${m[1]} ${m[2]}`);
-  assert.deepEqual(listed.sort(), ["new newHigh", "touched rose", "touched stillBad"], crapper);
+  assert.deepEqual(
+    listed.sort(),
+    ["new newAtBar", "new newHigh", "touched atBar", "touched rose", "touched stillBad"],
+    crapper,
+  );
   assert.match(crapper, /`rose`.*CC 3 → 5/);
 });
 
-/** The mode flag of each crapper run inside the checkout (base-snapshot runs excluded). */
+test("crapper lists the changed functions worst score first", () => {
+  const repo = makeRepo(
+    { "package.json": PKG },
+    {
+      "src/a.ts":
+        "// crap atBar 10 1\nfunction atBar() {}\n// crap worst 12 0\nfunction worst() {}\n",
+      "src/b.ts": "// crap middle 4 0\nfunction middle() {}\n",
+    },
+  );
+  const home = tempDir("harry-metrics-home-");
+  installCrapper(home);
+
+  const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+  assert.equal(run.status, 0, run.stderr);
+  const listed = toolSection(run.facts, "crapper").matchAll(/ src\/([ab]\.ts:\d+) — /g);
+  assert.deepEqual(
+    [...listed].map((m) => m[1]),
+    ["a.ts:4", "b.ts:2", "a.ts:2"],
+    run.facts,
+  );
+});
+
+/** The mode of each scorer run inside the checkout (base-snapshot runs excluded). */
 function checkoutModes(home: string, repo: string): string[] {
-  return calls(home, "crapper")
-    .filter((c) => argAfter(c.args, "--root")?.startsWith(repo))
-    .map((c) => c.args[0]);
+  return scorerCalls(home)
+    .filter((c) => c.root.startsWith(repo))
+    .map((c) => c.mode);
 }
 
 const COMPLEXITY_ONLY_CASES: {
@@ -285,7 +316,7 @@ for (const c of COMPLEXITY_ONLY_CASES) {
 
     assert.equal(run.status, 0, run.stderr);
     assert.match(toolSection(run.facts, "crapper"), c.reason, run.facts);
-    assert.deepEqual(checkoutModes(home, repo), ["--no-coverage"]);
+    assert.deepEqual(checkoutModes(home, repo), ["complexity"]);
     const installs = pmCalls(bin).filter((p) => /^(install|add|i)$/.test(p.args[0] ?? ""));
     assert.deepEqual(installs, []);
     const pyLog = path.join(repo, ".venv/bin/py.log");
@@ -496,7 +527,7 @@ for (const c of COVERED_CASES) {
     assert.equal(run.status, 0, run.stderr);
     assert.match(toolSection(run.facts, "crapper"), /— coverage: /, run.facts);
     if (c.label) assert.ok(run.facts.includes(`— coverage: ${c.label}\n`), run.facts);
-    assert.deepEqual(checkoutModes(home, repo), ["--use-existing-coverage"]);
+    assert.deepEqual(checkoutModes(home, repo), ["coverage"]);
     assert.deepEqual(
       pmCalls(bin).map((p) => [p.bin, p.args.join(" "), p.cwd]),
       c.argv(repo),

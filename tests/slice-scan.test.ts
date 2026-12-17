@@ -69,6 +69,16 @@ const ALLOWED: { file: string; line: string; why: string }[] = [
   },
   {
     file: "metrics-harness.ts",
+    line: 'const own = rest.slice(0, rest.indexOf("--"));',
+    why: "argv lookup",
+  },
+  {
+    file: "metrics-harness.ts",
+    line: 'const split = rest.indexOf("--");',
+    why: "argv lookup",
+  },
+  {
+    file: "metrics-harness.ts",
     line: "const i = args.indexOf(flag);",
     why: "argv lookup",
   },

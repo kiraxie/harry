@@ -129,9 +129,10 @@ const argv = process.argv.slice(2);
 // A venv python stub takes -P as python does: off its argv, recorded.
 const args = argv[0] === "-P" ? argv.slice(1) : argv;
 const cwd = process.cwd();
+const verifyDeps = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^pnpm_config_verify_deps_before_run$/i.test(k)));
 const argAfter = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined; };
 const root = argAfter("--root") ?? cwd;
-fs.appendFileSync(path.join(__dirname, "calls.jsonl"), JSON.stringify({ args, argv, cwd, entries: fs.readdirSync(cwd) }) + "\\n");
+fs.appendFileSync(path.join(__dirname, "calls.jsonl"), JSON.stringify({ args, argv, cwd, entries: fs.readdirSync(cwd), verifyDeps }) + "\\n");
 const out = (rel, text) => {
   const f = path.join(root, rel);
   fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -251,6 +252,8 @@ export interface StubCall {
   cwd: string;
   /** The cwd's entries when the stub started. */
   entries: string[];
+  /** Every spelling of pnpm's install-before-run setting in the stub's environment. */
+  verifyDeps: Record<string, string>;
 }
 
 export function calls(home: string, name: string, rel = ""): StubCall[] {
@@ -273,53 +276,48 @@ out(".metrics/dry.edn", "{:candidates [" + rows.join("\\n") + "]}\\n");
 `;
 
 /**
- * Stub crapper: scores each `// crap <name> <cc> <coverage 0..1>` marker in the
- * files it is handed, relative to --root, and writes crap.edn the way the real
- * tool does (nil coverage and CRAP under --no-coverage).
+ * Scores each `// crap <name> <cc> <coverage 0..1>` marker in a file: the function spans from
+ * the line after its marker to the line before the next one, and the module is named by the
+ * file's base name, as crapper's own name can be shared by two packages' files.
  */
-const CRAPPER_FROM_MARKERS = `
-const scored = !args.includes("--no-coverage");
-const given = args.filter((a, i) => !a.startsWith("--") && args[i - 1] !== "--root");
-const files = given.length > 0 ? given : walk(root).filter((f) => /.(ts|py)$/.test(f));
-const rows = [];
-for (const f of files) {
-  const text = fs.readFileSync(path.resolve(root, f), "utf8");
-  const ns = path.basename(f).replace(/\\.[^.]+$/, "");
-  for (const m of text.matchAll(/\\/\\/ crap (\\S+) (\\d+) ([\\d.]+)/g)) {
-    const cc = Number(m[2]);
-    const c = Number(m[3]);
-    const cov = scored ? String(c * 100) : "nil";
-    const crap = scored ? String(cc * cc * (1 - c) ** 3 + cc) : "nil";
-    rows.push('{:name "' + m[1] + '", :namespace "' + ns + '", :complexity ' + cc + ', :coverage ' + cov + ', :crap ' + crap + '}');
-  }
-}
-fs.mkdirSync(path.join(root, ".metrics"), { recursive: true });
-fs.writeFileSync(path.join(root, ".metrics", "crap.edn"), "{:entries [" + rows.join("\\n") + "]}\\n");
+const SCORE_MARKERS = `
+const scoreMarkers = (dir, f, scored) => {
+  const lines = fs.readFileSync(path.resolve(dir, f), "utf8").split("\\n");
+  const marks = lines.flatMap((l, i) => {
+    const m = l.match(/\\/\\/ crap (\\S+) (\\d+) ([\\d.]+)/);
+    return m ? [{ i, name: m[1], cc: Number(m[2]), c: Number(m[3]) }] : [];
+  });
+  const namespace = path.basename(f).replace(/\\.[^.]+$/, "");
+  return marks.map(({ i, name, cc, c }, k) => ({
+    file: f, namespace, name, start: i + 2, end: marks[k + 1]?.i ?? lines.length,
+    complexity: cc, coverage: scored ? c * 100 : null, crap: scored ? cc * cc * (1 - c) ** 3 + cc : null,
+  }));
+};
 `;
 
-/** Stub of crapper's venv python: a function spans from the line after its marker to the line before the next one. */
-const SPANS_FROM_MARKERS = `
-const [, , spansRoot, ...files] = args;
-const spans = [];
-for (const f of files) {
-  const lines = fs.readFileSync(path.resolve(spansRoot, f), "utf8").split("\\n");
-  const marks = [];
-  lines.forEach((l, i) => {
-    const m = l.match(/\\/\\/ crap (\\S+)/);
-    if (m) marks.push([i, m[1]]);
-  });
-  const ns = path.basename(f).replace(/\\.[^.]+$/, "");
-  marks.forEach(([i, name], k) => {
-    const end = k + 1 < marks.length ? marks[k + 1][0] : lines.length;
-    spans.push({ file: f, namespace: ns, name, start: i + 2, end });
-  });
-}
-process.stdout.write(JSON.stringify(spans));
+const CRAPPER_FROM_MARKERS = `${SCORE_MARKERS}
+const rows = walk(root).filter((f) => /.(ts|py)$/.test(f)).flatMap((f) => scoreMarkers(root, f, false))
+  .map((e) => '{:name "' + e.name + '", :namespace "' + e.namespace + '", :complexity ' + e.complexity + ', :coverage nil, :crap nil}');
+out(".metrics/crap.edn", "{:entries [" + rows.join("\\n") + "]}\\n");
+`;
+
+const scorerStub = (before: string): string => `${SCORE_MARKERS}
+const [, , mode, groupRoot, ...rest] = args;
+${before}
+const own = rest.slice(0, rest.indexOf("--"));
+process.stdout.write(JSON.stringify(own.flatMap((f) => scoreMarkers(groupRoot, f, mode === "coverage"))));
 `;
 
 export function installCrapper(home: string, before = ""): string {
-  return installStub(home, "crapper", `${before}\n${CRAPPER_FROM_MARKERS}`, {
-    ".venv/bin/python": SPANS_FROM_MARKERS,
+  return installStub(home, "crapper", CRAPPER_FROM_MARKERS, {
+    ".venv/bin/python": scorerStub(before),
+  });
+}
+
+export function scorerCalls(home: string) {
+  return calls(home, "crapper", ".venv/bin").map(({ args: [, , mode, root, ...rest] }) => {
+    const split = rest.indexOf("--");
+    return { mode, root, files: rest.slice(0, split), namesakes: rest.slice(split + 1) };
   });
 }
 
@@ -330,7 +328,7 @@ export function installCrapper(home: string, before = ""): string {
 export function fakeBin(): string {
   const dir = tempDir("harry-metrics-bin-");
   const body = `
-fs.appendFileSync(path.join(__dirname, "pm.jsonl"), JSON.stringify({ bin: path.basename(__filename), args, cwd }) + "\\n");
+fs.appendFileSync(path.join(__dirname, "pm.jsonl"), JSON.stringify({ bin: path.basename(__filename), args, cwd, verifyDeps }) + "\\n");
 const lcov = (d) => { if (process.env.FAKE_NO_REPORT !== "1") out(path.join(d, "lcov.info"), "TN:\\nend_of_record\\n"); };
 const reports = argAfter("--reports-dir");
 if (reports) lcov(reports);
@@ -348,7 +346,14 @@ process.exit(Number(process.env.FAKE_EXIT ?? 0));
   return dir;
 }
 
-export function pmCalls(binDir: string): { bin: string; args: string[]; cwd: string }[] {
+export interface PmCall {
+  bin: string;
+  args: string[];
+  cwd: string;
+  verifyDeps: Record<string, string>;
+}
+
+export function pmCalls(binDir: string): PmCall[] {
   const file = path.join(binDir, "pm.jsonl");
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8")

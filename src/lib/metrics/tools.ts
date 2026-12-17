@@ -77,6 +77,18 @@ export interface ToolRun {
   stderr: string;
 }
 
+const INSTALL_FIRST = "pnpm_config_verify_deps_before_run";
+
+/**
+ * pnpm installs before it runs a script, in the checkout or, through mutator's worker and its
+ * linked `node_modules`, from outside it. pnpm reads only the all-lowercase and all-uppercase
+ * spellings, and the uppercase one wins, so the caller's are dropped.
+ */
+export function noInstallEnv(): NodeJS.ProcessEnv {
+  const kept = Object.entries(process.env).filter(([name]) => name.toLowerCase() !== INSTALL_FIRST);
+  return { ...Object.fromEntries(kept), [INSTALL_FIRST]: "false" };
+}
+
 /**
  * Starts a tool from a fresh empty dir: `-m` and `-c` put the cwd first on sys.path, so
  * an empty one holds nothing to import, and every tool is handed the group's path as an
@@ -85,7 +97,12 @@ export interface ToolRun {
 function spawnTool(bin: string, args: string[]): ToolRun {
   const cwd = mkdtempSync(path.join(os.tmpdir(), "harry-tool-"));
   try {
-    const res = spawnSync(bin, args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+    const res = spawnSync(bin, args, {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+      env: noInstallEnv(),
+    });
     throwIfInterrupted(res);
     if (res.error) throw res.error;
     return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };

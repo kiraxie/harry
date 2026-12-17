@@ -71,7 +71,9 @@ test("with no changed source file, an installed tool reads skipped and a missing
 test("a tool that fails as a whole, or in every group, reads failed", () => {
   const home = tempDir("harry-metrics-home-");
   installStub(home, "dryer", FAILS);
-  installStub(home, "crapper", 'out(".metrics/crap.edn", "{:entries [");');
+  installStub(home, "crapper", "", {
+    ".venv/bin/python": 'process.stdout.write("[{");',
+  });
   installStub(home, "mutator", MUTATOR_FROM_MARKERS);
 
   assert.deepEqual(toolsLines(oneFile(`${CLEAN}// overlay crash\n`), home), [
@@ -90,14 +92,14 @@ test("the facts file's first Tools line is metrics' own when a tool's error outp
 });
 
 const EXITS_IN = (group: string): string =>
-  `if (root.endsWith("packages/${group}")) { process.stderr.write("boom\\n"); process.exit(1); }`;
+  `if (groupRoot.endsWith("packages/${group}")) { process.stderr.write("boom\\n"); process.exit(1); }`;
 
 const crapperState = (line: string | undefined): string =>
   /crapper (.*) · mutator /.exec(line ?? "")?.[1] ?? "";
 const mutatorState = (line: string | undefined): string =>
   / · mutator (.*)$/.exec(line ?? "")?.[1] ?? "";
 
-const NO_TEST_SCRIPT = JSON.stringify({ name: "p", scripts: {} });
+const NO_COVERAGE = JSON.stringify({ name: "p", scripts: { test: "vitest" } });
 
 test("crapper's state counts the groups whose coverage command failed", () => {
   const home = tempDir("harry-metrics-home-");
@@ -114,7 +116,7 @@ test("crapper's state counts the groups whose coverage command failed", () => {
 test("crapper's state counts a failed coverage command apart from a group with no coverage to run", () => {
   const home = tempDir("harry-metrics-home-");
   installCrapper(home);
-  const repo = packages({ x: CLEAN, y: CLEAN, z: CLEAN }, { y: NO_TEST_SCRIPT, z: NO_TEST_SCRIPT });
+  const repo = packages({ x: CLEAN, y: CLEAN, z: CLEAN }, { y: NO_COVERAGE, z: NO_COVERAGE });
 
   const [line] = toolsLines(repo, home, { env: { FAKE_EXIT: "1" } });
 
@@ -124,7 +126,7 @@ test("crapper's state counts a failed coverage command apart from a group with n
 test("crapper's state counts its failed groups, and no coverage gap of theirs", () => {
   const home = tempDir("harry-metrics-home-");
   installCrapper(home, EXITS_IN("y"));
-  const repo = packages({ x: CLEAN, y: CLEAN, z: CLEAN }, { y: NO_TEST_SCRIPT, z: NO_TEST_SCRIPT });
+  const repo = packages({ x: CLEAN, y: CLEAN, z: CLEAN }, { y: NO_COVERAGE, z: NO_COVERAGE });
 
   const [line] = toolsLines(repo, home);
 
@@ -186,7 +188,7 @@ test("the facts file's header names the branch point and HEAD by git's short ids
 });
 
 test("mutator's state counts the groups it ran without coverage, whether or not crapper is installed", () => {
-  const repo = packages({ x: CLEAN, y: CLEAN, z: CLEAN }, { y: NO_TEST_SCRIPT, z: NO_TEST_SCRIPT });
+  const repo = packages({ x: CLEAN, y: CLEAN, z: CLEAN }, { y: NO_COVERAGE, z: NO_COVERAGE });
 
   const [line] = toolsLines(repo, mutatorOnly(), { env: { FAKE_EXIT: "1" } });
 
@@ -228,7 +230,7 @@ test("each group heading gives the reason it has no coverage, a group crapper fa
   );
   const mutator = toolSection(run.facts, "mutator");
   for (const group of ["x", "y"])
-    assert.ok(mutator.includes(`### packages/${group} — every site run: ${reason}\n`), mutator);
+    assert.ok(mutator.includes(`### packages/${group} — no line skipped: ${reason}\n`), mutator);
 });
 
 test("an error raised while one group's mutator report is built reads failed for the whole tool", () => {
