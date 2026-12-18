@@ -826,6 +826,39 @@ test("sum", () => assert.equal(sum(1, 2), 3));
   );
 });
 
+test("inside the real mutator's worker nothing is untracked, and the project's own .gitignore files come back", {
+  skip: REAL_MUTATOR.absent,
+}, () => {
+  const logs = tempDir("harry-worker-status-");
+  const repo = makeRepo(
+    {
+      "package.json": "{}\n",
+      "t.sh":
+        'pwd >> "$LOGS/cwd"\nGIT_CONFIG_GLOBAL=/dev/null git -c core.excludesFile=/dev/null status --porcelain -uall >> "$LOGS/status"\nexec node --test t/a.test.mjs\n',
+      "t/a.test.mjs": `import assert from "node:assert/strict";
+import test from "node:test";
+import { sum } from "../src/x.mjs";
+test("sum", () => assert.equal(sum(1, 2), 3));
+`,
+    },
+    { "src/x.mjs": "export const sum = (a, b) => a + b;\n" },
+  );
+  const own = [".metrics/.gitignore", "target/coverage/.gitignore"];
+  for (const file of own) write(repo, file, `# ${file}\n*\n`);
+
+  const run = runMetrics(repo, realMutatorHome(), {
+    extra: ["--test-command", "sh t.sh", "--max-workers", "1"],
+    env: { ...GRAMMAR_HOME, LOGS: logs, NODE_TEST_CONTEXT: undefined },
+  });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(readFileSync(path.join(logs, "cwd"), "utf8"), /target\/mutation-workers\/run-/);
+  assert.equal(readFileSync(path.join(logs, "status"), "utf8"), "");
+  for (const file of own) {
+    assert.equal(readFileSync(path.join(repo, file), "utf8"), `# ${file}\n*\n`);
+  }
+});
+
 test("a run with the real overlay check leaves git status and target/ as they were", {
   skip: REAL_MUTATOR.absent,
 }, () => {
@@ -980,9 +1013,31 @@ if (!args.includes("--scan")) {
 }
 ${MUTATOR_FROM_MARKERS}`;
 
+const MUTATOR_RECORDING_BACKUPS = `
+if (!args.includes("--scan")) {
+  const dir = root + "/target/mutator-backup";
+  fs.appendFileSync(process.env.BACKUP_LOG, "ran:" + (fs.existsSync(dir) ? fs.readdirSync(dir).join() : "") + "\\n");
+}
+${MUTATOR_FROM_MARKERS}`;
+
+test("nothing is written under target/mutator-backup, which mutator copies back over the project", () => {
+  const repo = makeRepo(
+    { "package.json": PKG },
+    { "src/index.ts": "export const r = 1; // mut 1 0 killed\n" },
+  );
+  const home = tempDir("harry-metrics-home-");
+  installStub(home, "mutator", MUTATOR_RECORDING_BACKUPS);
+  const log = path.join(tempDir("harry-metrics-backups-"), "backups.log");
+
+  const run = runMetrics(repo, home, { binDir: fakeBin(), env: { BACKUP_LOG: log } });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(readFileSync(log, "utf8"), /^(ran:\n)+$/, "files under target/mutator-backup/");
+});
+
 // A consumer test that lists untracked files reads whatever metrics leaves in a group dir
-// while mutator runs it; init's .gitignore is what keeps that list empty.
-test("while mutator runs a nested Python group's tests, the checkout under init's .gitignore has nothing untracked", {
+// while mutator runs it; each dir metrics writes ignoring itself is what keeps that list empty.
+test("while mutator runs a nested Python group's tests, a project synced by init has nothing untracked", {
   skip: HOST_PYTHON === "" ? "no python3 on PATH" : false,
 }, () => {
   const ignores = tempDir("harry-metrics-ignore-");
@@ -1012,7 +1067,7 @@ test("while mutator runs a nested Python group's tests, the checkout under init'
   assert.equal(readFileSync(log, "utf8"), "");
 });
 
-test("while a package group's mutator runs beside a root group, the checkout under init's .gitignore has nothing untracked", () => {
+test("while a package group's mutator runs beside a root group, a project synced by init has nothing untracked", () => {
   const ignores = tempDir("harry-metrics-ignore-");
   initRun(ignores);
   const repo = makeRepo(

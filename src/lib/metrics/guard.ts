@@ -8,13 +8,19 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 
-import { METRICS_DIRS } from "../../../scripts/lib/metrics-artifacts.mjs";
 import { gitChecked } from "../git.ts";
 import { holdStopSignals } from "./interrupt.ts";
 
+const METRICS_DIRS = [
+  ".metrics",
+  "target/coverage",
+  "target/mutation-workers",
+  "target/mutator-backup",
+];
 const ARTIFACTS = [...METRICS_DIRS, ".coverage", "coverage"];
 
 const STASH_NAME = "harry-metrics-stash";
@@ -104,7 +110,9 @@ function claimStash(stash: string): void {
 /**
  * Runs `fn` with every tool artifact path in `dirs` absent: a pre-existing one
  * is moved into the git dir and put back afterwards, so tools start fresh and
- * read no stale report. Afterwards only paths absent before the run are deleted.
+ * read no stale report. The dirs metrics writes then ignore themselves, so a test
+ * that lists untracked files mid-run sees none of them. Afterwards only paths absent
+ * before the run are deleted.
  */
 export function withArtifactGuard<T>(root: string, dirs: string[], fn: () => T): GuardResult<T> {
   const gitDir = gitChecked(root, ["rev-parse", "--absolute-git-dir"]).stdout.trim();
@@ -154,6 +162,13 @@ function guarded<T>(
       appendFileSync(path.join(stash, "manifest"), `${moved.length}\t${p}\n`);
       renameSync(p, aside);
       moved.push([p, aside]);
+    }
+    for (const dir of unique) {
+      // mutator copies every file under mutator-backup/ back over the project.
+      for (const rel of METRICS_DIRS.filter((d) => d !== "target/mutator-backup")) {
+        mkdirSync(path.join(dir, rel), { recursive: true });
+        writeFileSync(path.join(dir, rel, ".gitignore"), "*\n");
+      }
     }
     outcome = { ok: true, value: fn() };
   } catch (error) {

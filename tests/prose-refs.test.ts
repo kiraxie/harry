@@ -221,9 +221,14 @@ const REPO_LOCAL_CITE_RE = /(?<!(?:~|\$HOME|\$\{HOME\})\/)(?<![\w.])\.claude\//;
 // fails. Each needs a stated reason; an entry here is a conscious exemption, not a silencer.
 const REPO_LOCAL_CITE_EXEMPTIONS: ReadonlyArray<{ path: string; text: string; reason: string }> = [
   {
-    path: "references/sync-migration.md",
+    path: "skills/executing/SKILL.md",
     text: "`.claude/worktrees/`",
     reason: "names where Claude Code puts worktrees in the consumer's project",
+  },
+  {
+    path: "skills/executing/SKILL.md",
+    text: "`mkdir -p .claude/worktrees && { [ -e .claude/worktrees/.gitignore ] || echo '*' > .claude/worktrees/.gitignore; }`",
+    reason: "has the consumer's worktree dir ignore itself",
   },
 ];
 

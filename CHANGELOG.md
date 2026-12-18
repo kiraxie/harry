@@ -5,6 +5,15 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **`/harry:sync` adds only `.local/` and `CLAUDE.local.md` to `.gitignore`.** It no
+  longer adds lines for worktrees or metrics work dirs: those dirs now ignore
+  themselves when harry uses them. Lines an earlier sync added stay in your file,
+  and `--remove` leaves them there too.
+
 ## [0.30.0] - 2026-12-18
 
 ### Added

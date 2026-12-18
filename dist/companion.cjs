@@ -1446,16 +1446,12 @@ function runCoverage(groupDir2, plan) {
 var import_node_crypto2 = require("node:crypto");
 var import_node_fs14 = require("node:fs");
 var import_node_path15 = __toESM(require("node:path"), 1);
-
-// scripts/lib/metrics-artifacts.mjs
 var METRICS_DIRS = [
   ".metrics",
   "target/coverage",
   "target/mutation-workers",
   "target/mutator-backup"
 ];
-
-// src/lib/metrics/guard.ts
 var ARTIFACTS = [...METRICS_DIRS, ".coverage", "coverage"];
 var STASH_NAME = "harry-metrics-stash";
 function statusEntries(root) {
@@ -1555,6 +1551,12 @@ function guarded(root, dirs, stash, unrestored, fn) {
 `);
       (0, import_node_fs14.renameSync)(p, aside);
       moved.push([p, aside]);
+    }
+    for (const dir of unique) {
+      for (const rel of METRICS_DIRS.filter((d) => d !== "target/mutator-backup")) {
+        (0, import_node_fs14.mkdirSync)(import_node_path15.default.join(dir, rel), { recursive: true });
+        (0, import_node_fs14.writeFileSync)(import_node_path15.default.join(dir, rel, ".gitignore"), "*\n");
+      }
     }
     outcome = { ok: true, value: fn() };
   } catch (error) {

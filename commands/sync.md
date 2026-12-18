@@ -1,5 +1,5 @@
 ---
-description: Set up or resync harry here — wire the resident laws into your global instructions, add the .gitignore block, offer to migrate legacy spec/plan docs, and bring older items to the current item-store shape. Re-run after updating the plugin or editing HARRY.md to resync. --remove strips this project's .gitignore block (laws stay).
+description: Set up or resync harry here — wire the resident laws into your global instructions, add the .gitignore lines, offer to migrate legacy spec/plan docs, and bring older items to the current item-store shape. Re-run after updating the plugin or editing HARRY.md to resync. --remove strips this project's .gitignore lines (laws stay).
 argument-hint: '[--tools] [--remove] [--force] [targetDir]'
 allowed-tools: Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/install.mjs":*), Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/init.mjs":*), Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" store:*), Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" item-rows:*), Glob, Grep, Read, Write, Edit, AskUserQuestion
 ---

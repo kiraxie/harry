@@ -21,20 +21,15 @@ the target dir; its misnamed `.local/` files are under the printed `.local`.
 What it does:
 
 - Appends plain entries (no marker block, no tool-name comment — `.gitignore` is
-  shared with the whole team) to the target project's `.gitignore` listing the
-  paths harry keeps out of version control: `.local/` (`items/`, `archive/`,
-  `tmp/` scratch, `INDEX.md`/`HISTORY.md`/`STORE.md`), `*worktrees/` (worktree sandboxes, at
-  any depth — covers both `.worktrees/` and `.claude/worktrees/`),
-  `CLAUDE.local.md` (the user's per-project specialization rules), and the four
-  dirs metrics writes in a package dir, at any depth: `**/.metrics/`,
-  `**/target/coverage/`, `**/target/mutation-workers/` and
-  `**/target/mutator-backup/` (not `target/` itself, which a Rust or Maven project
-  may ignore on its own).
-- Idempotent per entry — an entry already present anywhere in the file (exact
-  line match) is never duplicated.
-- `--remove` strips any line matching one of those entries. Trade-off: with
+  shared with the whole team) to the target project's `.gitignore`: `.local/`
+  (`items/`, `archive/`, `tmp/` scratch, `INDEX.md`/`HISTORY.md`/`STORE.md`) and
+  `CLAUDE.local.md` (the user's per-project specialization rules). Nothing else:
+  a feature that writes its own dirs makes each ignore itself.
+- Idempotent per entry — an entry already present anywhere in the file (line
+  match, `.local` counting as `.local/`) is never duplicated.
+- `--remove` strips any line matching one of those entries the same way. Trade-off: with
   no marker to distinguish origin, this also removes a line the user typed in by
-  hand that happens to match exactly.
+  hand that happens to match.
 
 Return the command output verbatim. If init exits non-zero — for a bad target it
 prints one `harry: <message>` line — say that Phase 2 failed and stop before

@@ -497,7 +497,6 @@ test("init.mjs: appends plain ignore entries (no harry branding) with a .bak", (
 
     const out = readFileSync(gi, "utf8");
     assert.ok(out.includes(".local/"), "entry added");
-    assert.ok(out.includes("*worktrees/"), "entry added");
     assert.ok(out.includes("CLAUDE.local.md"), "entry added");
     assert.ok(!out.includes("harry"), "no harry branding written to the shared .gitignore");
     assert.ok(existsSync(`${gi}.bak`), "one-time .bak created");
@@ -507,7 +506,7 @@ test("init.mjs: appends plain ignore entries (no harry branding) with a .bak", (
     initRun(dir, { remove: true });
     const removed = readFileSync(gi, "utf8");
     assert.ok(removed.includes("node_modules/"), "unrelated entries kept");
-    assert.ok(!removed.includes("*worktrees/"), "remove strips harry's entries");
+    assert.ok(!removed.includes(".local/"), "remove strips harry's entries");
     assert.ok(!removed.includes("CLAUDE.local.md"), "remove strips harry's entries");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -533,7 +532,6 @@ test("init.mjs: an entry already present is not added twice, while the missing o
       1,
       "the present .local/ is not added twice",
     );
-    assert.ok(lines().includes("*worktrees/"), "the missing entries are still added");
     assert.ok(lines().includes("CLAUDE.local.md"), "the missing entries are still added");
   });
 });
@@ -549,29 +547,6 @@ test("init.mjs: --remove strips a hand-typed entry and keeps unrelated lines", (
   });
 });
 
-// Mutator's worker dirs left untracked made a consumer test that lists untracked files
-// read them during a metrics run and fail on a directory symlink. Metrics writes them
-// under each group's dir, so each is ignored at any depth.
-const METRICS_ENTRIES = [
-  "**/.metrics/",
-  "**/target/coverage/",
-  "**/target/mutation-workers/",
-  "**/target/mutator-backup/",
-];
-
-// guard.ts clears what metrics writes and the project's coverage output; a dir metrics
-// writes is added to metrics-artifacts.mjs, which init reads, never to guard's own list.
-test("guard.ts's ARTIFACTS is METRICS_DIRS plus the project's coverage output", () => {
-  const guard = readFileSync(path.join(pluginRoot, "src", "lib", "metrics", "guard.ts"), "utf8");
-  const list = guard.match(/^const ARTIFACTS = \[([^\]]*)\];$/m)?.[1];
-  assert.ok(list, "src/lib/metrics/guard.ts: ARTIFACTS not found");
-  const rows = list
-    .split(",")
-    .map((r) => r.trim())
-    .filter(Boolean);
-  assert.deepEqual(rows, ["...METRICS_DIRS", '".coverage"', '"coverage"']);
-});
-
 const initEntries = (dir: string): string[] => {
   initRun(dir);
   return readFileSync(path.join(dir, ".gitignore"), "utf8").split("\n");
@@ -582,65 +557,36 @@ test("init.mjs: appends after exactly one blank line, whatever blank lines the f
     const gi = path.join(dir, ".gitignore");
     writeFileSync(gi, "node_modules/\n\n\n");
     initRun(dir);
-    assert.equal(
-      readFileSync(gi, "utf8"),
-      "node_modules/\n\n.local/\n*worktrees/\nCLAUDE.local.md\n**/.metrics/\n**/target/coverage/\n" +
-        "**/target/mutation-workers/\n**/target/mutator-backup/\n",
-    );
+    assert.equal(readFileSync(gi, "utf8"), "node_modules/\n\n.local/\nCLAUDE.local.md\n");
   });
 });
 
-test("init.mjs: ignores every dir metrics writes", () => {
+test("init.mjs: a project with no .gitignore gets exactly the two entries", () => {
   withTmp("harry-init-test-", (dir) => {
-    writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n");
-    const lines = initEntries(dir);
-    for (const d of METRICS_ENTRIES) assert.ok(lines.includes(d), `${d} added`);
-  });
-});
-
-test("init.mjs: --remove takes back the metrics dirs and keeps the user's lines", () => {
-  withTmp("harry-init-test-", (dir) => {
-    const gi = path.join(dir, ".gitignore");
-    writeFileSync(gi, "node_modules/\n");
     initRun(dir);
-    initRun(dir, { remove: true });
-    const lines = readFileSync(gi, "utf8").split("\n");
-    for (const d of METRICS_ENTRIES) assert.ok(!lines.includes(d), `${d} removed`);
-    assert.ok(lines.includes("node_modules/"), "the user's line kept");
+    assert.equal(readFileSync(path.join(dir, ".gitignore"), "utf8"), ".local/\nCLAUDE.local.md\n");
   });
 });
 
-// The user's own excludes file could hold target/ and answer for the repo's .gitignore,
-// so git reads no config but the repo's and -v names the rule that matched.
-function checkIgnore(cwd: string, probe: string): { status: number | null; stdout: string } {
-  const r = spawnSync(
-    "git",
-    ["-c", "core.excludesFile=/dev/null", "check-ignore", "-v", "--no-index", probe],
-    {
-      cwd,
-      encoding: "utf8",
-      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
-    },
-  );
-  return { status: r.status, stdout: r.stdout };
+for (const local of [".local", ".local/"]) {
+  test(`init.mjs: with ${local} and CLAUDE.local.md present nothing changes`, () => {
+    withTmp("harry-init-test-", (dir) => {
+      const gi = path.join(dir, ".gitignore");
+      const before = `${local}\nCLAUDE.local.md`;
+      writeFileSync(gi, before);
+      assert.equal(initRun(dir).changed, false);
+      assert.equal(readFileSync(gi, "utf8"), before);
+    });
+  });
 }
 
-test("init.mjs: a nested group's metrics dirs are ignored, its other target/ dirs are not", () => {
+test("init.mjs: --remove strips only its own lines, the ones an older version added stay", () => {
   withTmp("harry-init-test-", (dir) => {
-    const init = spawnSync("git", ["init", "-q"], {
-      cwd: dir,
-      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
-    });
-    assert.equal(init.status, 0, String(init.stderr));
-    initRun(dir);
-    for (const d of METRICS_ENTRIES) {
-      for (const probe of [`packages/web/${d.slice(3)}x`, `${d.slice(3)}x`]) {
-        const r = checkIgnore(dir, probe);
-        assert.equal(r.status, 0, `${probe} is not ignored`);
-        assert.ok(r.stdout.startsWith(".gitignore:") && r.stdout.includes(`:${d}\t`), r.stdout);
-      }
-    }
-    assert.equal(checkIgnore(dir, "packages/web/target/release/x").status, 1, "build output kept");
+    const gi = path.join(dir, ".gitignore");
+    const older = "*worktrees/\n**/.metrics/\n**/target/coverage/\n";
+    writeFileSync(gi, `.local\n.local/\nCLAUDE.local.md\n${older}`);
+    initRun(dir, { remove: true });
+    assert.equal(readFileSync(gi, "utf8"), older);
   });
 });
 
