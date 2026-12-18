@@ -24,6 +24,12 @@ Working rules for this repo. How the code works is in the code, `--help` and the
   `node .claude/scripts/item-edit.mts <progress|followup-add|followup-remove> <slug>`, the
   line on stdin from a quoted heredoc (`<<'EOF'`). Make every other item edit with the Edit tool, never a script.
 
+## Integrating work
+
+- Where finishing offers its local merge option, every unit takes it, releases included: a
+  squash merge to `main`, then a push. This is the user's standing answer to finishing's
+  merge-or-PR question.
+
 ## Instruction text
 
 - Before writing or editing instruction text (`HARRY.md`, a skill, command, agent or

@@ -1,12 +1,12 @@
 ---
-description: Upgrade every dependency of this repo to its latest stable release — the package manager and CI setup actions included — verify, and land it through the merge-vs-PR ask. Repo-local.
+description: Upgrade every dependency of this repo to its latest stable release — the package manager and CI setup actions included — verify, and land it through the finishing skill. Repo-local.
 ---
 
 # `/upgrade-deps` — upgrade dependencies
 
 This command brings every dependency of the current repo to its latest stable release — the
 package manager and the CI setup actions included — verifies the result, and lands
-it through the usual merge-vs-PR ask. It never deploys unless the user asks.
+it through the finishing skill. It never deploys unless the user asks.
 
 A full upgrade touching CI is at least Standard (HARRY.md **Tiers**). Work on a fresh
 branch, never the default branch.
@@ -49,8 +49,7 @@ change to make here.
 
 ## 6. Land
 
-Hand off to the finishing skill: merge or PR is always the user's call (HARRY.md **Ask first**),
-landed as a squash. Do not deploy unless the user asks.
+Hand off to the finishing skill. Do not deploy unless the user asks.
 
 ## Notes per ecosystem
 

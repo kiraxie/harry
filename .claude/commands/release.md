@@ -145,7 +145,7 @@ comes up.
    commit, report it.
 5. **Commit** exactly the CHANGELOG, the field files and the build's generated files,
    as `chore(release): bump version to <version>`.
-6. **Hand off** to the finishing skill for merge-vs-PR (HARRY.md **Ask first** — always ask).
+6. **Hand off** to the finishing skill for merge-vs-PR.
    The state script finds Phase B by step 5's subject on the default branch, and a
    squash rewrites the subject, so a release overrides finishing's usual wording:
    - **Local merge:** the squash commit's subject is exactly that subject.
