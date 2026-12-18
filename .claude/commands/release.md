@@ -110,16 +110,18 @@ would be released with the old version in it. No tag yet → skip this check.
 
 ## Phase A — bump, verify, commit (before the merge)
 
-**Eval coverage first.** Before any version bump, list the commits since the eval
-cases last changed that touch what a model is asked:
+**Eval coverage first.** Before any version bump, list the commits this release ships
+that touch what a model is asked, from the latest tag (`latest-tag`; with no tag yet, the
+whole history):
 
 ```sh
-git log --oneline $(git log -1 --format=%H -- evals/cases.jsonl)..HEAD -- HARRY.md skills references commands agents
+git log --oneline v<latest>..HEAD -- HARRY.md skills references commands agents
 ```
 
-Show the list and say these commits have no eval case; with no output, say in one
-line that every prose commit is covered. The user decides: add a case, run the
-evals (`evals/README.md`), or proceed.
+Show the list, and name each commit that touches `HARRY.md` as one that needs an eval
+run (`evals/README.md`). With no output, say in one line that no commit since the latest
+tag touches what a model is asked. The user decides: add a case, run the evals, or
+proceed.
 
 **Branch first.** Never commit the release on the default branch (HARRY.md **Ask first**): cut a
 fresh branch from it (already synced above), holding nothing but the release
