@@ -5,10 +5,36 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.30.0] - 2026-12-18
+
+### Added
+
+- **A secret guard is on by default.** harry now registers a hook that checks every
+  Bash, file-tool and Grep call before it runs. A call that names a credential file or
+  dumps the environment is asked about, or denied in `acceptEdits` mode. The key-only
+  grep form the Secrets law names goes through. If the guard cannot decide, from a
+  broken config, a crash or a pattern too slow to finish in 8 seconds, it blocks with
+  a reason. Turn it off or extend it in `~/.claude/harry/secret-guard.json` (under
+  `$CLAUDE_CONFIG_DIR` when that is set). When the plugin's own copy is missing, the
+  hook uses the copy `/harry:sync` installs. Codex is not covered yet.
+- **Items say what they wait on.** Three new item fields: `priority` (high, medium or
+  low; medium by default), `blocked-by` (the slugs of other items) and `waiting` (a
+  wait outside the repo). `/harry:next` marks an item blocked only from these fields
+  and orders each group blockers first, then by priority.
+- **`/harry:next` groups work by milestone.** A milestone keeps deadlines and
+  decisions in a `## Notes` section and holds no work of its own: each task toward it
+  is a member item. `/harry:next` shows one group per open milestone with a
+  done/total count.
+- **`/harry:sync` updates an existing item store once.** It proposes one table of
+  fixes that bring `.local/` items to the new shape, writes only the rows you accept,
+  and records the result in `.local/STORE.md` so later runs ask nothing.
 
 ### Changed
 
+- **Mutator runs each mutant on the tests that reach it.** It runs the test files
+  that cover the mutant's file first, and the whole suite only when those pass, so a
+  mutant is still judged by the full suite. Mutator now runs from the repo root, and
+  each package's tests run in that package's own directory.
 - **The metrics tools follow `$CLAUDE_CONFIG_DIR`.** harry now puts every file it
   installs under one directory: `$CLAUDE_CONFIG_DIR` when that is set, otherwise
   `~/.claude`. Before, the tools always went to `~/.claude/harry/tools/`. If you set
