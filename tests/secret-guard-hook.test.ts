@@ -59,9 +59,12 @@ function runHook(
   payload: object,
 ) {
   const [{ entry }] = guardEntries();
-  return spawnSync("/bin/sh", ["-c", entry.command], {
+  assert.ok(entry.timeout, "the guard's hook declares a timeout");
+  const seconds = entry.timeout;
+  const r = spawnSync("/bin/sh", ["-c", entry.command], {
     input: JSON.stringify(payload),
     encoding: "utf8",
+    timeout: seconds * 1000,
     env: {
       PATH: env.path ?? `${path.dirname(process.execPath)}:/usr/bin:/bin`,
       HOME: env.home ?? scratch,
@@ -69,6 +72,12 @@ function runHook(
       ...(env.configDir === undefined ? {} : { CLAUDE_CONFIG_DIR: env.configDir }),
     },
   });
+  assert.notEqual(
+    (r.error as NodeJS.ErrnoException | undefined)?.code,
+    "ETIMEDOUT",
+    `the hook ran past its ${seconds} s timeout; stderr: ${r.stderr}`,
+  );
+  return r;
 }
 
 function decision(stdout: string): string | undefined {
