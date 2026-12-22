@@ -30,6 +30,9 @@ import {
   writeExecutable,
 } from "./metrics-harness.ts";
 
+const installsPins = (tool: string) =>
+  `\`~/.claude/harry/tools/${tool}/.venv/bin/python -m pip install tree-sitter==0.26.1 tree-sitter-language-pack==1.25.2\``;
+
 test("dryer lists only pairs touching a changed file, and never an untracked path", () => {
   const repo = makeRepo(
     { "src/a.ts": "export const a = 1;\n", "src/c.ts": "export const c = 3;\n" },
@@ -106,7 +109,12 @@ test("a tool with no venv Python is reported not installed: its launcher never r
     assert.match(section, /^\n+not installed \(/, section);
     assert.ok(section.includes(`${tool}/.venv/bin/python`), section);
     assert.match(section, /`\/harry:sync --tools` builds it/);
-    assert.match(section, /run the launcher once by hand when sync leaves the clone as is/);
+    assert.ok(
+      section.includes(
+        `run the launcher once and then ${installsPins(tool)} by hand when sync leaves the clone as is`,
+      ),
+      section,
+    );
     assert.deepEqual(calls(home, tool), [], `${tool}'s launcher ran`);
     assert.ok(!existsSync(path.join(clone, ".venv")), `${tool} got a venv`);
   }
@@ -156,7 +164,7 @@ test("a tool whose venv lacks its package is reported not installed, naming sync
     const section = toolSection(run.facts, tool);
     assert.ok(
       section.includes(
-        `not installed (venv at ~/.claude/harry/tools/${tool}/.venv lacks the ${tool} package; \`/harry:sync --tools\` rebuilds it, or remove that .venv and run the launcher once by hand when sync leaves the clone as is)`,
+        `not installed (venv at ~/.claude/harry/tools/${tool}/.venv lacks the ${tool} package; \`/harry:sync --tools\` rebuilds it, or remove that .venv, run the launcher once and then ${installsPins(tool)} by hand when sync leaves the clone as is)`,
       ),
       section,
     );

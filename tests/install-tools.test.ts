@@ -19,7 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PINNED_TOOLS, syncTools, toolReadiness } from "../scripts/lib/tools.mjs";
+import { PINNED_TOOLS, type PinnedTool, syncTools, toolReadiness } from "../scripts/lib/tools.mjs";
 import { SCORER_READ_AT } from "../src/lib/metrics/crapper.ts";
 import { SCHEDULE_READ_AT } from "../src/lib/metrics/mutator.ts";
 import { findTool, isMissing, TOOL_NAMES, type ToolName } from "../src/lib/metrics/tools.ts";
@@ -109,8 +109,8 @@ function sources(launcherBody = BUILDS_VENV): Source[] {
   return ["crapper", "dryer", "mutator"].map((name) => source(name, launcherBody));
 }
 
-const asTools = (s: Source[]) =>
-  s.map(({ name, url, pin }) => ({ name, dist: name, url, commit: pin }));
+const asTools = (s: Source[]): PinnedTool[] =>
+  s.map(({ name, url, pin }) => ({ name, dist: name, url, commit: pin, requires: [] }));
 
 /** Runs `fn` isolated in a fresh temp HOME; returns the tools dir sync writes to there. */
 function inHome<T>(fn: (dir: string) => T, home = tempDir("harry-tools-home-"), cwd = home): T {
@@ -229,6 +229,82 @@ test("a tool that still fails after the retry is left with no venv, and its repo
   }
 });
 
+/** Its venv python records each call, and fails one when the venv holds a `refuse` file. */
+const RECORDS_PIP = `#!/bin/sh
+dir="$(dirname "$0")"
+mkdir -p "$dir/.venv/bin" "$dir/.venv/lib/python3.13/site-packages/$(cat "$dir/.dist")-1.0.dist-info"
+[ -e "$dir/.venv/bin/python" ] && exit 0
+cat > "$dir/.venv/bin/python" <<'PY'
+#!/bin/sh
+venv="$(dirname "$0")/.."
+echo "$@" >> "$venv/calls"
+case " $* " in *" --disable-pip-version-check "*) ;; *) echo "[notice] A new release of pip is available" >&2 ;; esac
+[ -e "$venv/refuse" ] && { echo "no matching distribution" >&2; exit 1; }
+for arg in "$@"; do
+  case "$arg" in *==*) mkdir -p "$venv/lib/python3.13/site-packages/$(echo "\${arg%%==*}" | tr '.-' '__')-\${arg##*==}.dist-info" ;; esac
+done
+exit 0
+PY
+chmod 755 "$dir/.venv/bin/python"
+`;
+
+const PIP_INSTALLS_NOTHING = RECORDS_PIP.replace("for arg in", "exit 0\nfor arg in");
+
+const PIP_REFUSES = RECORDS_PIP.replace('[ -e "$venv/refuse" ] && ', "");
+
+const requiring = (s: Source[]) =>
+  asTools(s).map((t) => ({ ...t, requires: [{ dist: "dep", version: "1.0" }] }));
+
+const atRealPins = (s: Source[]) =>
+  asTools(s).map((t) => ({
+    ...t,
+    requires: PINNED_TOOLS.find((p) => p.name === t.name)?.requires ?? [],
+  }));
+
+test("every sync installs a tool's pinned dependencies, into a venv already built too", () => {
+  const src = [source("mutator", RECORDS_PIP)];
+  const home = tempDir("harry-tools-home-");
+
+  const [dir, outcomes] = inHome((d) => {
+    const first = syncTools({ tools: requiring(src) });
+    const second = syncTools({ tools: requiring(src) });
+    return [d, [first[0].outcome, second[0].outcome]] as const;
+  }, home);
+
+  const calls = readFileSync(path.join(dir, "mutator", ".venv", "calls"), "utf8");
+  assert.match(calls, /^(-m pip install .*dep==1\.0\n){2}$/);
+  assert.deepEqual(outcomes, ["cloned", "current"]);
+});
+
+test("a tool whose pip succeeds but leaves a pinned dependency out is reported failed, naming it", () => {
+  const src = [source("mutator", PIP_INSTALLS_NOTHING)];
+
+  const [dir, results] = inHome((d) => [d, syncTools({ tools: requiring(src) })] as const);
+
+  assert.equal(results[0].outcome, "failed");
+  assert.equal(results[0].detail, `not ready: dep==1.0 at ${path.join(dir, "mutator", ".venv")}`);
+});
+
+test("a tool whose pinned dependencies cannot be installed is reported failed and left with no venv", () => {
+  const src = [source("mutator", RECORDS_PIP)];
+  const home = tempDir("harry-tools-home-");
+  const dir = inHome((d) => {
+    syncTools({ tools: requiring(src) });
+    return d;
+  }, home);
+  const venv = path.join(dir, "mutator", ".venv");
+  writeFileSync(path.join(venv, "refuse"), "");
+
+  const results = inHome(() => syncTools({ tools: requiring(src) }), home);
+
+  assert.equal(results[0].outcome, "failed");
+  assert.equal(
+    results[0].detail,
+    "pinned dependencies not installed: no matching distribution; its .venv was removed",
+  );
+  assert.ok(!existsSync(venv), "a failed pin install left its venv behind");
+});
+
 test("a tool whose first run passes but leaves the venv without its package is rebuilt once, then reported not ready", () => {
   const src = [source("mutator", BUILDS_VENV, "other_pkg")];
 
@@ -244,37 +320,65 @@ test("a tool whose first run passes but leaves the venv without its package is r
 });
 
 test("metrics finds installed exactly the tools sync reports usable", () => {
-  const src = [
-    source("crapper"),
-    source("dryer", ALWAYS_FAILS),
-    source("mutator", BUILDS_VENV, "other_pkg"),
+  const cases = [
+    {
+      name: "a tool whose build fails",
+      src: [
+        source("crapper", RECORDS_PIP),
+        source("dryer", ALWAYS_FAILS),
+        source("mutator", BUILDS_VENV, "other_pkg"),
+      ],
+    },
+    {
+      name: "a tool whose pins are not installed",
+      src: [
+        source("crapper", RECORDS_PIP),
+        source("dryer", PIP_INSTALLS_NOTHING),
+        source("mutator", PIP_REFUSES),
+      ],
+    },
   ];
+  for (const { name, src } of cases) {
+    const home = tempDir("harry-tools-home-");
+    const atPin = atRealPins(src);
+    const atLater = atPin.map((t, i) => ({ ...t, commit: src[i].later }));
+    for (const [tools, outcome] of [
+      [atPin, "cloned"],
+      [atPin, "current"],
+      [atLater, "moved"],
+    ] as const) {
+      const [results, found] = inHome(() => {
+        const results = syncTools({ tools });
+        return [results, results.map((r) => !isMissing(findTool(r.name as ToolName)))] as const;
+      }, home);
 
-  const home = tempDir("harry-tools-home-");
-  const atLater = src.map(({ name, url, later }) => ({ name, dist: name, url, commit: later }));
-  for (const [run, tools, outcome] of [
-    [1, asTools(src), "cloned"],
-    [2, asTools(src), "current"],
-    [3, atLater, "moved"],
-  ] as const) {
-    const [results, found] = inHome(() => {
-      const results = syncTools({ tools });
-      return [results, results.map((r) => !isMissing(findTool(r.name as ToolName)))] as const;
-    }, home);
-
-    assert.equal(results[0].outcome, outcome, `sync ${run}`);
-    const usable = results.map((r) => ["cloned", "moved", "current"].includes(r.outcome));
-    assert.deepEqual(
-      found,
-      usable,
-      `sync ${run}: metrics and sync disagree on which tools are usable`,
-    );
-    assert.deepEqual(
-      usable,
-      [true, false, false],
-      `sync ${run}: the fixture no longer covers both answers`,
-    );
+      assert.equal(results[0].outcome, outcome, name);
+      const usable = results.map((r) => ["cloned", "moved", "current"].includes(r.outcome));
+      assert.deepEqual(found, usable, `${name}, ${outcome}: metrics and sync disagree`);
+      assert.deepEqual(
+        usable,
+        [true, false, false],
+        `${name}, ${outcome}: the fixture no longer covers both answers`,
+      );
+    }
   }
+});
+
+test("metrics reads a venv off the pins as not installed, though the sync that built it knew no pins", () => {
+  const src = [source("crapper")];
+
+  const missing = inHome(() => {
+    const results = syncTools({ tools: asTools(src) });
+    assert.equal(results[0].outcome, "cloned");
+    return findTool("crapper");
+  });
+
+  assert.ok(isMissing(missing));
+  const venv = "~/.claude/harry/tools/crapper/.venv";
+  assert.equal(
+    missing.missing,
+    `not installed (venv at ${venv} lacks tree-sitter==0.26.1; \`/harry:sync --tools\` installs it, or run \`${venv}/bin/python -m pip install tree-sitter==0.26.1 tree-sitter-language-pack==1.25.2\` by hand when sync leaves the clone as is)`,
+  );
 });
 
 test("a first run that fails before building a venv reports stderr, then the spawn error, then the exit status", () => {
@@ -514,14 +618,14 @@ test("SCHEDULE_READ_AT's comment names every mutator internal the overlay check 
 });
 
 test("toolReadiness names the first missing piece, and finds the package by the pin's dist in normalized form", () => {
-  const pin = { name: "mutator", dist: "mutator", url: "", commit: "" };
+  const pin: PinnedTool = { name: "mutator", dist: "mutator", url: "", commit: "", requires: [] };
   const cases: {
     name: string;
-    tool?: typeof pin;
+    tool?: PinnedTool;
     launcher?: boolean;
     python?: boolean;
     dirs?: string[];
-    want: { kind: string; path: string } | null;
+    want: { kind: string; path: string; lacks?: { dist: string; version: string } } | null;
   }[] = [
     { name: "no launcher", launcher: false, want: { kind: "launcher", path: "mutator" } },
     { name: "no venv Python", python: false, want: { kind: "python", path: ".venv/bin/python" } },
@@ -560,6 +664,48 @@ test("toolReadiness names the first missing piece, and finds the package by the 
       want: null,
     },
     {
+      name: "a pinned dependency the venv lacks",
+      tool: { ...pin, requires: [{ dist: "tree-sitter-language-pack", version: "1.25.2" }] },
+      dirs: ["mutator-0.1.0.dist-info"],
+      want: {
+        kind: "dependency",
+        path: ".venv",
+        lacks: { dist: "tree-sitter-language-pack", version: "1.25.2" },
+      },
+    },
+    {
+      name: "a pinned dependency at another version",
+      tool: { ...pin, requires: [{ dist: "tree-sitter-language-pack", version: "1.25.2" }] },
+      dirs: ["mutator-0.1.0.dist-info", "tree_sitter_language_pack-2.2.0.dist-info"],
+      want: {
+        kind: "dependency",
+        path: ".venv",
+        lacks: { dist: "tree-sitter-language-pack", version: "1.25.2" },
+      },
+    },
+    {
+      name: "every pinned dependency at its version",
+      tool: {
+        ...pin,
+        requires: [
+          { dist: "tree-sitter", version: "0.26.1" },
+          { dist: "tree-sitter-language-pack", version: "1.25.2" },
+        ],
+      },
+      dirs: [
+        "mutator-0.1.0.dist-info",
+        "tree_sitter-0.26.1.dist-info",
+        "tree_sitter_language_pack-1.25.2.dist-info",
+      ],
+      want: null,
+    },
+    {
+      name: "the package is checked before the pins",
+      tool: { ...pin, requires: [{ dist: "tree-sitter", version: "0.26.1" }] },
+      dirs: ["tree_sitter-0.26.1.dist-info"],
+      want: { kind: "package", path: ".venv" },
+    },
+    {
       name: "case, dots and dashes normalize to the dist-info form",
       tool: { ...pin, dist: "My.Tool" },
       dirs: ["my_tool-1.0.dist-info"],
@@ -580,7 +726,7 @@ test("toolReadiness names the first missing piece, and finds the package by the 
     for (const d of c.dirs ?? []) {
       mkdirSync(path.join(clone, ".venv/lib/python3.13/site-packages", d), { recursive: true });
     }
-    const want = c.want && { kind: c.want.kind, path: path.join(clone, c.want.path) };
+    const want = c.want && { ...c.want, path: path.join(clone, c.want.path) };
     assert.deepEqual(toolReadiness(clone, c.tool ?? pin), want, c.name);
   }
 });

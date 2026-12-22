@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   themselves when harry uses them. Lines an earlier sync added stay in your file,
   and `--remove` leaves them there too.
 
+### Fixed
+
+- **The metrics tools run again after a new install.** `/harry:sync --tools` now
+  installs a known-good `tree-sitter` and `tree-sitter-language-pack` into each
+  tool's venv. A venv built with a newer release is repaired by running
+  `/harry:sync --tools` again. Until then `companion metrics` lists the tool as not
+  installed and says which version is missing; any other version counts as missing,
+  even one that happens to work.
+
 ## [0.30.0] - 2026-12-18
 
 ### Added

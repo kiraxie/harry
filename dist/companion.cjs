@@ -922,24 +922,31 @@ function harryDir() {
 }
 
 // scripts/lib/tools.mjs
+var TREE_SITTER = [
+  { dist: "tree-sitter", version: "0.26.1" },
+  { dist: "tree-sitter-language-pack", version: "1.25.2" }
+];
 var PINNED_TOOLS = [
   {
     name: "crapper",
     dist: "crapper",
     url: "https://github.com/unclebob/crapper.git",
-    commit: "6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d"
+    commit: "6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d",
+    requires: TREE_SITTER
   },
   {
     name: "dryer",
     dist: "dryer",
     url: "https://github.com/unclebob/dryer.git",
-    commit: "66ff6d21a42c04afcad89c78a80066176d1294b0"
+    commit: "66ff6d21a42c04afcad89c78a80066176d1294b0",
+    requires: TREE_SITTER
   },
   {
     name: "mutator",
     dist: "mutator",
     url: "https://github.com/unclebob/mutator.git",
-    commit: "a5a0cb803b66e0cdb8bf471b3b08af701d424a41"
+    commit: "a5a0cb803b66e0cdb8bf471b3b08af701d424a41",
+    requires: TREE_SITTER
   }
 ];
 function toolsDir() {
@@ -951,6 +958,9 @@ function toolClone(name) {
 function toolLauncher(clone, name) {
   return (0, import_node_path10.join)(clone, name);
 }
+function pipSpec({ dist, version }) {
+  return `${dist}==${version}`;
+}
 function venvDir(clone) {
   return (0, import_node_path10.join)(clone, ".venv");
 }
@@ -960,7 +970,7 @@ function venvPython(clone) {
 function normalizeDist(name) {
   return name.toLowerCase().replace(/[-_.]+/g, "_");
 }
-function venvInstalled(clone, dist) {
+function venvDists(clone) {
   const dirs = (dir) => {
     try {
       return (0, import_node_fs9.readdirSync)(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
@@ -968,21 +978,31 @@ function venvInstalled(clone, dist) {
       return [];
     }
   };
-  const want = normalizeDist(dist);
   const lib = (0, import_node_path10.join)(venvDir(clone), "lib");
-  return dirs(lib).filter((py) => py.startsWith("python")).some(
-    (py) => dirs((0, import_node_path10.join)(lib, py, "site-packages")).some(
-      (d) => d.endsWith(".dist-info") && normalizeDist(d.split("-")[0]) === want
-    )
-  );
+  return dirs(lib).filter((py) => py.startsWith("python")).flatMap((py) => dirs((0, import_node_path10.join)(lib, py, "site-packages"))).filter((d) => d.endsWith(".dist-info")).map((d) => {
+    const [name, ...version] = d.slice(0, -".dist-info".length).split("-");
+    return { name: normalizeDist(name), version: version.join("-") };
+  });
 }
-function toolReadiness(clone, tool) {
+function buildReadiness(clone, tool) {
   const launcher = toolLauncher(clone, tool.name);
   if (!isExecutableFile(launcher)) return { kind: "launcher", path: launcher };
   const python = venvPython(clone);
   if (!isExecutableFile(python)) return { kind: "python", path: python };
-  if (!venvInstalled(clone, tool.dist)) return { kind: "package", path: venvDir(clone) };
+  const want = normalizeDist(tool.dist);
+  if (!venvDists(clone).some((d) => d.name === want)) {
+    return { kind: "package", path: venvDir(clone) };
+  }
   return null;
+}
+function toolReadiness(clone, tool) {
+  const notBuilt = buildReadiness(clone, tool);
+  if (notBuilt) return notBuilt;
+  const dists = venvDists(clone);
+  const lacks = tool.requires.find(
+    ({ dist, version }) => !dists.some((d) => d.name === normalizeDist(dist) && d.version === version)
+  );
+  return lacks ? { kind: "dependency", path: venvDir(clone), lacks } : null;
 }
 
 // src/lib/metrics/tools.ts
@@ -998,11 +1018,21 @@ function toolPaths(name) {
 function isMissing(tool) {
   return "missing" in tool;
 }
-var NOT_INSTALLED = {
-  launcher: (at) => `expected at ${at}; \`/harry:sync --tools\` installs it`,
-  python: (at) => `no venv Python at ${at}; \`/harry:sync --tools\` builds it, or run the launcher once by hand when sync leaves the clone as is`,
-  package: (at, dist) => `venv at ${at} lacks the ${dist} package; \`/harry:sync --tools\` rebuilds it, or remove that .venv and run the launcher once by hand when sync leaves the clone as is`
-};
+function notInstalled(notReady, pin) {
+  const at = displayPath(notReady.path);
+  const python = displayPath(venvPython(toolClone(pin.name)));
+  const installPins = `\`${python} -m pip install ${pin.requires.map(pipSpec).join(" ")}\``;
+  switch (notReady.kind) {
+    case "launcher":
+      return `expected at ${at}; \`/harry:sync --tools\` installs it`;
+    case "python":
+      return `no venv Python at ${at}; \`/harry:sync --tools\` builds it, or run the launcher once and then ${installPins} by hand when sync leaves the clone as is`;
+    case "package":
+      return `venv at ${at} lacks the ${pin.dist} package; \`/harry:sync --tools\` rebuilds it, or remove that .venv, run the launcher once and then ${installPins} by hand when sync leaves the clone as is`;
+    case "dependency":
+      return `venv at ${at} lacks ${pipSpec(notReady.lacks)}; \`/harry:sync --tools\` installs it, or run ${installPins} by hand when sync leaves the clone as is`;
+  }
+}
 function findTool(name) {
   const { dir, launcher, python } = toolPaths(name);
   const pin = PINNED_TOOLS.find((t) => t.name === name);
@@ -1010,7 +1040,7 @@ function findTool(name) {
   const notReady = toolReadiness(dir, pin);
   if (notReady) {
     return {
-      missing: `not installed (${NOT_INSTALLED[notReady.kind](displayPath(notReady.path), pin.dist)})`
+      missing: `not installed (${notInstalled(notReady, pin)})`
     };
   }
   const head = git(dir, ["rev-parse", "HEAD"]);

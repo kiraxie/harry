@@ -9,12 +9,21 @@ import { isExecutableFile, resolveOnPath } from "./path-search.mjs";
 
 /**
  * `dist` is the project name in the tool's pyproject.toml, read at `commit`: the
- * package the venv must hold, which need not equal the launcher's name.
- * @typedef {{ name: string; dist: string; url: string; commit: string }} PinnedTool
+ * package the venv must hold, which need not equal the launcher's name. `version` is
+ * spelled as pip names the dependency's dist-info dir.
+ * @typedef {{ dist: string; version: string }} PinnedDist
+ * @typedef {{ name: string; dist: string; url: string; commit: string; requires: PinnedDist[] }} PinnedTool
  */
-/** @typedef {{ kind: "launcher" | "python" | "package"; path: string }} NotReady */
+/** @typedef {{ kind: "launcher" | "python" | "package"; path: string } | { kind: "dependency"; path: string; lacks: PinnedDist }} NotReady */
 /** @typedef {"cloned" | "moved" | "current" | "local changes" | "failed"} ToolOutcome */
 /** @typedef {{ name: string; outcome: ToolOutcome; detail: string }} ToolResult */
+
+// The tools declare only floors, and tree-sitter-language-pack 2.x has no `download`,
+// which all three import.
+const TREE_SITTER = [
+  { dist: "tree-sitter", version: "0.26.1" },
+  { dist: "tree-sitter-language-pack", version: "1.25.2" },
+];
 
 /** @type {PinnedTool[]} */
 export const PINNED_TOOLS = [
@@ -23,18 +32,21 @@ export const PINNED_TOOLS = [
     dist: "crapper",
     url: "https://github.com/unclebob/crapper.git",
     commit: "6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d",
+    requires: TREE_SITTER,
   },
   {
     name: "dryer",
     dist: "dryer",
     url: "https://github.com/unclebob/dryer.git",
     commit: "66ff6d21a42c04afcad89c78a80066176d1294b0",
+    requires: TREE_SITTER,
   },
   {
     name: "mutator",
     dist: "mutator",
     url: "https://github.com/unclebob/mutator.git",
     commit: "a5a0cb803b66e0cdb8bf471b3b08af701d424a41",
+    requires: TREE_SITTER,
   },
 ];
 
@@ -50,6 +62,11 @@ export function toolClone(name) {
 /** @param {string} clone @param {string} name */
 export function toolLauncher(clone, name) {
   return join(clone, name);
+}
+
+/** @param {PinnedDist} pinned */
+export function pipSpec({ dist, version }) {
+  return `${dist}==${version}`;
 }
 
 /** @param {string} clone */
@@ -68,13 +85,11 @@ function normalizeDist(name) {
 }
 
 /**
- * Whether the clone's venv holds the `dist` package: pip writes a project's
- * dist-info last, so a half-built venv has none. A dist-info dir is named for
- * the normalized project name, so both sides are compared normalized. A
- * missing or unreadable directory counts as not installed.
- * @param {string} clone @param {string} dist
+ * Each dist-info dir in the clone's venv as its normalized project name and its version.
+ * A missing or unreadable directory holds none.
+ * @param {string} clone
  */
-function venvInstalled(clone, dist) {
+function venvDists(clone) {
   /** @param {string} dir */
   const dirs = (dir) => {
     try {
@@ -85,15 +100,32 @@ function venvInstalled(clone, dist) {
       return [];
     }
   };
-  const want = normalizeDist(dist);
   const lib = join(venvDir(clone), "lib");
   return dirs(lib)
     .filter((py) => py.startsWith("python"))
-    .some((py) =>
-      dirs(join(lib, py, "site-packages")).some(
-        (d) => d.endsWith(".dist-info") && normalizeDist(d.split("-")[0]) === want,
-      ),
-    );
+    .flatMap((py) => dirs(join(lib, py, "site-packages")))
+    .filter((d) => d.endsWith(".dist-info"))
+    .map((d) => {
+      const [name, ...version] = d.slice(0, -".dist-info".length).split("-");
+      return { name: normalizeDist(name), version: version.join("-") };
+    });
+}
+
+/**
+ * What the launcher's first run must leave: pip writes a project's dist-info last, so a
+ * half-built venv has none for `dist`.
+ * @param {string} clone @param {PinnedTool} tool @returns {NotReady | null}
+ */
+function buildReadiness(clone, tool) {
+  const launcher = toolLauncher(clone, tool.name);
+  if (!isExecutableFile(launcher)) return { kind: "launcher", path: launcher };
+  const python = venvPython(clone);
+  if (!isExecutableFile(python)) return { kind: "python", path: python };
+  const want = normalizeDist(tool.dist);
+  if (!venvDists(clone).some((d) => d.name === want)) {
+    return { kind: "package", path: venvDir(clone) };
+  }
+  return null;
 }
 
 /**
@@ -102,12 +134,14 @@ function venvInstalled(clone, dist) {
  * @param {string} clone @param {PinnedTool} tool @returns {NotReady | null}
  */
 export function toolReadiness(clone, tool) {
-  const launcher = toolLauncher(clone, tool.name);
-  if (!isExecutableFile(launcher)) return { kind: "launcher", path: launcher };
-  const python = venvPython(clone);
-  if (!isExecutableFile(python)) return { kind: "python", path: python };
-  if (!venvInstalled(clone, tool.dist)) return { kind: "package", path: venvDir(clone) };
-  return null;
+  const notBuilt = buildReadiness(clone, tool);
+  if (notBuilt) return notBuilt;
+  const dists = venvDists(clone);
+  const lacks = tool.requires.find(
+    ({ dist, version }) =>
+      !dists.some((d) => d.name === normalizeDist(dist) && d.version === version),
+  );
+  return lacks ? { kind: "dependency", path: venvDir(clone), lacks } : null;
 }
 
 /** @param {string[]} args @param {string} [cwd] */
@@ -160,10 +194,15 @@ function install(tool, clone) {
     : { name, outcome: "cloned", detail: commit };
 }
 
+/** @param {import("node:child_process").SpawnSyncReturns<string>} res */
+function spawnFailure(res) {
+  return (res.stderr || res.error?.message || `exit ${res.status}`).trim();
+}
+
 /**
  * Its first run builds the tool's own .venv; metrics never builds one, so a
  * tool is usable only once this has run. A run counts only when it leaves the
- * tool ready by the check metrics applies.
+ * build ready; the pins are not in yet.
  * @param {string} clone @param {PinnedTool} tool
  */
 function firstRun(clone, tool) {
@@ -171,9 +210,15 @@ function firstRun(clone, tool) {
     cwd: clone,
     encoding: "utf8",
   });
-  if (res.status !== 0) return (res.stderr || res.error?.message || `exit ${res.status}`).trim();
-  const notReady = toolReadiness(clone, tool);
-  return notReady && `not ready: ${notReady.kind} at ${notReady.path}`;
+  if (res.status !== 0) return spawnFailure(res);
+  return notReadyReport(buildReadiness(clone, tool));
+}
+
+/** @param {NotReady | null} notReady */
+function notReadyReport(notReady) {
+  if (notReady === null) return null;
+  const what = notReady.kind === "dependency" ? pipSpec(notReady.lacks) : notReady.kind;
+  return `not ready: ${what} at ${notReady.path}`;
 }
 
 /** @param {string} venv */
@@ -200,10 +245,36 @@ function buildVenv(clone, tool) {
   if (stale) return `first run failed: ${first}; could not remove ${venv}: ${stale}`;
   const retry = firstRun(clone, tool);
   if (retry === null) return null;
+  return removedVenvReport(venv, `first run failed twice: ${retry}`);
+}
+
+/** @param {string} venv @param {string} failure */
+function removedVenvReport(venv, failure) {
   const left = removeVenv(venv);
   return left
-    ? `first run failed twice: ${retry}; could not remove ${venv}: ${left}`
-    : `first run failed twice: ${retry}; its .venv was removed`;
+    ? `${failure}; could not remove ${venv}: ${left}`
+    : `${failure}; its .venv was removed`;
+}
+
+/**
+ * Run on every sync, not only a first build: a venv built before the pins may hold
+ * a release the tool cannot import. A failed install leaves no venv, as a failed build does.
+ * @param {PinnedTool} tool @param {string} clone
+ */
+function installPins(tool, clone) {
+  if (tool.requires.length === 0) return null;
+  const flags = ["--quiet", "--disable-pip-version-check"];
+  const res = spawnSync(
+    venvPython(clone),
+    ["-m", "pip", "install", ...flags, ...tool.requires.map(pipSpec)],
+    {
+      cwd: clone,
+      encoding: "utf8",
+    },
+  );
+  if (res.status === 0) return null;
+  const failure = `pinned dependencies not installed: ${spawnFailure(res)}`;
+  return removedVenvReport(venvDir(clone), failure);
 }
 
 /**
@@ -216,7 +287,10 @@ export function syncTools({ tools = PINNED_TOOLS } = {}) {
     const clone = toolClone(tool.name);
     const result = existsSync(clone) ? update(tool, clone) : install(tool, clone);
     if (result.outcome === "cloned" || result.outcome === "moved" || result.outcome === "current") {
-      const err = buildVenv(clone, tool);
+      const err =
+        buildVenv(clone, tool) ??
+        installPins(tool, clone) ??
+        notReadyReport(toolReadiness(clone, tool));
       if (err) return { ...result, outcome: "failed", detail: err };
     }
     return result;

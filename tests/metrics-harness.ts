@@ -22,11 +22,16 @@ import {
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
+import type { PinnedTool } from "../scripts/lib/tools.mjs";
 import { headingSection } from "./section.ts";
 
 // From the started test file, not this module: under --preserve-symlinks-main node keeps
 // mutator's worker path for the entry file only, so import.meta.dirname here is the checkout's.
 const CLI = path.resolve(path.dirname(process.argv[1]), "../src/companion.ts");
+const { PINNED_TOOLS }: { PINNED_TOOLS: PinnedTool[] } = await import(
+  pathToFileURL(path.resolve(path.dirname(process.argv[1]), "../scripts/lib/tools.mjs")).href
+);
 
 const cleanup: string[] = [];
 
@@ -223,8 +228,8 @@ export function writeExecutable(file: string, text: string): void {
 }
 
 /** Where pip leaves an installed `name` package's metadata in a tool's venv. */
-export function distInfo(name: string): string {
-  return `.venv/lib/python3.13/site-packages/${name}-0.1.0.dist-info`;
+export function distInfo(name: string, version = "0.1.0"): string {
+  return `.venv/lib/python3.13/site-packages/${name.replace(/[-.]+/g, "_")}-${version}.dist-info`;
 }
 
 /**
@@ -245,6 +250,9 @@ export function installStub(
   );
   mkdirSync(path.join(dir, distInfo(name)), { recursive: true });
   mkdirSync(path.join(dir, ".venv/lib/python3.13/site-packages/pip-25.0.dist-info"));
+  for (const { dist, version } of PINNED_TOOLS.find((t) => t.name === name)?.requires ?? []) {
+    mkdirSync(path.join(dir, distInfo(dist, version)));
+  }
   for (const [rel, text] of Object.entries(extra)) {
     writeExecutable(path.join(dir, rel), `${STUB_PRELUDE}${PYTHON_STARTUP}\n${text}\n`);
   }

@@ -6,6 +6,8 @@ import path from "node:path";
 import {
   type NotReady,
   PINNED_TOOLS,
+  type PinnedTool,
+  pipSpec,
   toolClone,
   toolLauncher,
   toolReadiness,
@@ -44,13 +46,21 @@ export function isMissing(tool: Tool | Missing): tool is Missing {
   return "missing" in tool;
 }
 
-const NOT_INSTALLED: Record<NotReady["kind"], (at: string, dist: string) => string> = {
-  launcher: (at) => `expected at ${at}; \`/harry:sync --tools\` installs it`,
-  python: (at) =>
-    `no venv Python at ${at}; \`/harry:sync --tools\` builds it, or run the launcher once by hand when sync leaves the clone as is`,
-  package: (at, dist) =>
-    `venv at ${at} lacks the ${dist} package; \`/harry:sync --tools\` rebuilds it, or remove that .venv and run the launcher once by hand when sync leaves the clone as is`,
-};
+function notInstalled(notReady: NotReady, pin: PinnedTool): string {
+  const at = displayPath(notReady.path);
+  const python = displayPath(venvPython(toolClone(pin.name)));
+  const installPins = `\`${python} -m pip install ${pin.requires.map(pipSpec).join(" ")}\``;
+  switch (notReady.kind) {
+    case "launcher":
+      return `expected at ${at}; \`/harry:sync --tools\` installs it`;
+    case "python":
+      return `no venv Python at ${at}; \`/harry:sync --tools\` builds it, or run the launcher once and then ${installPins} by hand when sync leaves the clone as is`;
+    case "package":
+      return `venv at ${at} lacks the ${pin.dist} package; \`/harry:sync --tools\` rebuilds it, or remove that .venv, run the launcher once and then ${installPins} by hand when sync leaves the clone as is`;
+    case "dependency":
+      return `venv at ${at} lacks ${pipSpec(notReady.lacks)}; \`/harry:sync --tools\` installs it, or run ${installPins} by hand when sync leaves the clone as is`;
+  }
+}
 
 // A launcher run with no venv Python builds the venv; only sync may do that, since
 // only sync can repair a build that fails halfway. A venv without the tool's package
@@ -63,7 +73,7 @@ export function findTool(name: ToolName): Tool | Missing {
   const notReady = toolReadiness(dir, pin);
   if (notReady) {
     return {
-      missing: `not installed (${NOT_INSTALLED[notReady.kind](displayPath(notReady.path), pin.dist)})`,
+      missing: `not installed (${notInstalled(notReady, pin)})`,
     };
   }
   const head = git(dir, ["rev-parse", "HEAD"]);
