@@ -1,6 +1,6 @@
 # Plain Language — writing for people
 
-HARRY.md **Talk** makes every text for people plain, short and to the point: chat replies,
+HARRY.md **Talk** makes every text for people plain: chat replies,
 PR bodies and comments, commit messages, README, CHANGELOG, code comments, drafted Slack,
 Jira or email, and what a skill has the session say to the user. Text for a model —
 skills, commands, references, agents, briefs and review reports — stays precision-first
@@ -117,7 +117,8 @@ request on whatever the previous message was.
 
 Plain is not padded. HARRY.md **Talk** still holds in
 full: open with the outcome, no manufactured hedges, and no re-narrating what tool
-output already shows — it goes back verbatim. A shorter true
+output already shows — it goes back verbatim, except that anything that could be a
+credential is masked first. A shorter true
 sentence is usually the plain one — this file asks for fewer hard ideas per message,
 never more words per idea. Keep only hedges that carry real uncertainty; deleting an
 honest one manufactures confidence. A plausible-sounding fix you did not verify exists

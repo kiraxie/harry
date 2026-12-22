@@ -12,7 +12,7 @@ import { headingSection, inOrder } from "./section.ts";
 // standard loads it.
 
 // Exact count, no headroom: raise it only for a rule every session needs before acting.
-const CORE_WORDS = 1173;
+const CORE_WORDS = 1254;
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const flatten = (text: string): string => text.replace(/\s+/g, " ").replace(/[*`]/g, "");
 const raw = (rel: string): string => readFileSync(path.join(repoRoot, rel), "utf-8");
