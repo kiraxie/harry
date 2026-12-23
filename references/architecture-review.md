@@ -21,14 +21,15 @@ handed:
 - **The branch diff**, as a file — on a later round, only the diff since the head
   the previous round reviewed. Run through `/harry:review --architecture`, you are told
   the base instead and run the diff yourself.
-- **This file, in full.**
+- **This file, in full**, and `references/review-rubric.md` **Engineering judgment**, which
+  holds the rule your recommended rulings follow.
 - **The last 20 commits touching the changed paths** — for the history pass below.
 - **Read access to the whole repo** — read callers, neighbours and older code
   freely; the diff alone never shows how a shape fits.
 - **On a later round, the rulings recorded so far** — each **leave as is**
   record in the architecture form of the **leave as is** record `references/doc-types.md`
-  **The item model** defines, and each **backlog** — and the Minor findings left as
-  is from round 2 on. Do not raise a ruled finding or one of those Minor
+  **The item model** defines, a limitation among them, and each **backlog** — and the Minor
+  findings left as is from round 2 on. Do not raise a ruled finding or one of those Minor
   findings again unless the fix changed the shape it concerns.
 
 ## Not your job
@@ -105,15 +106,21 @@ shape left as it is belongs to that rubric, not here.
 
 ## Output
 
-Every finding carries five things: **where** (`file:line`, or the shape's name
-when it spans files), **why** it matters, its **severity**, the **structural fix**,
+Every finding carries six things: **where** (`file:line`, or the shape's name
+when it spans files), **why** it matters, the **evidence** line, its **severity**, the
+**structural fix**,
 and your **recommended ruling**, which a Minor finding from round 2 on does not carry. The structural fix is the long-term one, never a workaround
-(`references/review-rubric.md` **Engineering judgment**). The user rules each finding one of three ways. A Minor finding from round 2 on is the
-exception: it is left as is without a ruling, as one `## Progress` line. You recommend one of the
-same three — a recommendation which a Minor finding from round 2 on does not carry:
+(`references/review-rubric.md` **Engineering judgment**). The user rules each finding one of four ways. A Minor finding from round 2 on is the
+exception: it is left as is without a ruling, as one `## Progress` line, and carries no
+recommendation. You recommend by the "Scope grows only on the user's say" bullet of
+`references/review-rubric.md` **Engineering judgment**, which also sets the evidence line;
+an **ask** there, or a cause that returns, is written as its question in place of a
+ruling. The four:
 
 - **fix now** — fix it before this merges. The work goes back to be fixed, and
   this review then re-checks the shapes the fix changed.
+- **limitation** — a real problem whose fix would spread. The shape stays, and it is
+  recorded as that bullet sets; the merge goes ahead.
 - **backlog** — valid, but not for this merge. It lands in a `status: backlog` item,
   new or merged into a similar one (the "Similar backlog items" bullet of
   `references/doc-types.md` **Lifecycle rules**), and the merge goes ahead.
@@ -136,10 +143,11 @@ Severity is judged on the shape, one of three:
 1. <shape> · <category> [· seen only one level up] [· question]
    Where: <file:line or shape name>
    Why: <what goes wrong, and for whom>
+   Evidence: <the loss that exists now, or none · what was checked>
    Severity: Critical / Important / Minor
    Structural fix: <the long-term change>
    [Short-term fix: <only when the structural one is not simple>]
-   [Recommended ruling: fix now / backlog / leave as is · <one-line reason; the line which a Minor finding from round 2 on does not carry>]
+   [Recommended ruling: fix now / limitation / backlog / leave as is · <one-line reason; the line which a Minor finding from round 2 on does not carry>]
 2. …
 ```
 

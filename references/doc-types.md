@@ -125,7 +125,7 @@ as the round's head line names it: `round <n>`, or `follow-up`). `<where>` is a
 `file:line`, a shape's name, or its source (a turn, an AC id, the `## Follow-ups` line it
 was);
 `<gist>` is one line, a leftover's original words; `<reason>` is what the writer's own
-rule sets. Every writer produces this shape and `/debt` reads it from the archive
+rule sets, a limitation's included, which names its `DEBT:` note when it has one. Every writer produces this shape and `/debt` reads it from the archive
 (`references/debt-audit.md`), so it is defined here and nowhere else.
 
 **Legacy items.** An item written under the older shape keeps its `## Plan` and
@@ -265,7 +265,7 @@ milestone edit.
   it"), so the section ends empty. The flush treats
   every entry the same, whatever its source. Before the merge menu, finishing's
   triage (`skills/finishing/SKILL.md` **Ask: merge or PR?**) has already taken each
-  line ruled **leave as is** out of the section and sent each **fix now** back into
+  line ruled **leave as is** or **limitation** out of the section and sent each **fix now** back into
   the unit, so the flush files only what the user ruled **backlog** or kept after
   the menu.
 - **Active → backlog (discard)**: finishing's Discard, when the user

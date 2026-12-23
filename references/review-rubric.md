@@ -88,43 +88,81 @@ keeps only what must be known before acting (HARRY.md **Code**, HARRY.md **Root 
   decisions against a known workload, an explicit perf budget or SLO, and choosing the
   equally clear faster idiom — declining to waste is not optimizing.
 - **Clean legacy in the scope you touch.** Minor issues visible in the files or module
-  already changing are fixed in the same PR as separate commits, no follow-up; pure style
-  nits are raised as non-blocking.
+  already changing are fixed in the same PR as separate commits, no follow-up, unless the
+  fix spreads (the scope bullet below defines it); pure style nits are raised as non-blocking.
 - **Pull related changes into the same PR.** Related = shared root cause, shared systemic
   gap, or the main change is incomplete without it. Propose the complete version; confirm
   before expanding scope.
-- **Scope grows only on the user's say.** After a review, two checks sort each finding and
-  each `## Follow-ups` line. Is its fix inside the AC (it stays within what an AC already
-  asks) or outside the AC (it adds a requirement no AC covers)? Is it real? It is not real
-  only when its fix adds handling for an input or a caller that does not exist; every other
-  finding is real, including one whose fix deletes or narrows code (dead scaffolding, an
-  abstraction too early for its callers), adds a test or corrects logic. A red-line finding
-  (HARRY.md **Tiers**) is always real, as the YAGNI counter-constraint above keeps a red line
-  even when nothing calls it. So is an error path or contract this unit itself adds that
-  hides a failure — it swallows the failure or reports success — called or not (HARRY.md
-  **Code**).
-  - Real, inside the AC → the session fixes it; no ask.
-  - Real, outside the AC → ask the user, naming the unit's goal: recommend **fix now** when it
-    is related (as the bullet above defines it), **leave as is** when it is not. **Backlog**
-    is not recommended here: a backlog item for a finding opens only when the user names it.
-  - Not real → **leave as is**, recorded as below; no ask, but the user is told and can
-    overturn it.
+- **Scope grows only on the user's say.** After a review, give each finding and each
+  `## Follow-ups` line the recommendation of the first row that fits it:
 
-  Only real work outside the AC grows the unit, so only it goes to the user. A step that puts
-  every ruling to the user anyway uses these as its recommendations, a real one inside the AC
-  as **fix now**. The leftover check, where **fix now** is closed, sorts by the real
-  check and the related check as `references/leftover-check.md` **List** sets. A line the user
-  already ruled, marked as the "Ruled-backlog marker" bullet of
-  `references/doc-types.md` **Lifecycle rules** says where it was written, keeps that
-  ruling as its recommendation. This is not the re-review's stop on findings returning in one area
-  (`skills/executing/SKILL.md` **One fix wave**): that stop is about recurrence, this rule
-  about one finding's scope and whether it is real. A Minor finding is not sorted here: it is
-  routed as **Severity** says. Every **leave as is** by this rule is one `## Progress` line
-  in the record `references/doc-types.md` **The item model** defines, its reason the missing
-  caller when it is not real, `unrelated` when it is real and outside the AC, `minor` for a
-  Minor **Severity** leaves as is, or the user's reason when the user ruled it; an
-  architecture-review record, a Minor from round 2 on included, takes that record's
-  architecture form (`references/architecture-review.md` **Output**).
+  | Finding | Recommendation |
+  |---|---|
+  | a red line (HARRY.md **Tiers**) or an unmet AC, and the fix spreads | **ask**: the user chooses how to go on; never recommend a limitation |
+  | a red line or an unmet AC, and the fix does not spread | **fix now** |
+  | a real bug, and the fix does not spread | **fix now** |
+  | a real bug, and the fix spreads | **limitation** |
+  | code in use with no test for what it does | **fix now**: add the test |
+  | unused code, or an abstraction too early for its callers | **fix now**: delete it |
+  | it goes wrong only if a future caller misuses it | **leave as is** |
+  | an improvement with no loss that exists now | **leave as is** |
+
+  - **Real bug.** An input, a state or a caller that exists today gets a wrong result. A
+    failure that code this unit adds hides, by swallowing it or reporting success, is a
+    real bug whenever the failure itself happens; a contract that would hide one only
+    after a future caller's mistake is the future-caller row. A finding no other row fits
+    whose loss exists now is ruled as a real bug.
+  - **Spreads.** Placed at the root cause, the fix still changes what a working feature or
+    caller does, or adds a mechanism that exists only for this case; migrating stored data
+    or settings so that the fix fits is such a mechanism. A root cause in another file is
+    not spreading, and neither is an edit to a caller whose behavior stays the same. Judge
+    it before the fix is built, and read the table on the smallest fix at the root cause:
+    when the proposed fix spreads and a smaller one there does not, sort the finding on the
+    smaller one and recommend that one.
+  - **Red line.** A finding is on a red line when what goes wrong crosses one. A fix that
+    would cross one, such as a data migration, does not put the finding there.
+  - **Real.** Every finding is real except one on the last two rows.
+  - **Evidence.** Each finding listed for the user carries one line: the loss that exists
+    now, or that there is none, and what was checked to know it.
+
+  Then the recommendation settles who decides:
+
+  - **fix now**, inside the AC (the fix stays within what an AC already asks) → the
+    session fixes it; no ask.
+  - **fix now**, outside the AC (the fix adds a requirement no AC covers) → ask the user,
+    naming the unit's goal.
+  - **ask** and **limitation** → the user rules it, on the same list.
+  - **leave as is** → recorded as below; no ask, but the user is told and can overturn it.
+
+  **Backlog** is not recommended here: a backlog item for a finding opens only when the
+  user names it. A step that puts every ruling to the user anyway uses these as its
+  recommendations. The leftover check, where **fix now** is closed, maps them as
+  `references/leftover-check.md` **List** sets. A line the user already ruled, marked as
+  the "Ruled-backlog marker" bullet of `references/doc-types.md` **Lifecycle rules** says
+  where it was written, keeps that ruling as its recommendation. A Minor finding is not
+  sorted here: it is routed as **Severity** says.
+
+  A cause that returns goes to the user before the table is used. It returns when a
+  finding has the same cause, in the same file or under the same rule, as an earlier
+  finding whose fix this unit already built. The user chooses one of two: take the built
+  fix back and record a limitation, or redesign that part. Recommend the redesign for a
+  red line or an unmet AC. Until the user answers, nothing more is built for that cause.
+  This is not the re-review's stop on new findings in one area
+  (`skills/executing/SKILL.md` **One fix wave**), which asks about the unit's scope.
+
+  A **limitation** the user approves is recorded twice: a `DEBT:` note at the site, saying
+  when it goes wrong and when it is worth fixing, committed on its own as a small fix
+  (`references/tier-gates.md` **Fixes inside a unit**); and one **leave as is**
+  `## Progress` line whose reason is `limitation, note at <file>:<line>`. Where no note
+  can sit (a third-party tool, a file format with no comments) the line stands alone, its
+  reason `limitation, no note`.
+
+  Every **leave as is** by this rule is one `## Progress` line in the record
+  `references/doc-types.md` **The item model** defines, its reason `future caller` or
+  `no loss now` by its row, `minor` for a Minor **Severity** leaves as is, or the user's
+  reason when the user ruled it; an architecture-review record, a limitation and a Minor
+  from round 2 on included, takes that record's architecture form
+  (`references/architecture-review.md` **Output**).
 - **DRY is about knowledge, not code.** Drift test: "if these two copies silently diverge,
   is that a bug or normal evolution?" Bug → one authoritative truth — extract it now
   (cross-boundary: on first occurrence), and after extracting verify every composed value
@@ -160,11 +198,13 @@ keeps only what must be known before acting (HARRY.md **Code**, HARRY.md **Root 
 - **Important** — architecture problems, poor error handling, test gaps,
   unrequested scope, a red line crossed.
 - **Minor** — style, naming, local optimization, doc polish. Do not block on these.
-  Inside a file the unit already changes, it is fixed in the unit, a pure style nit raised
-  as non-blocking instead, as the "Clean legacy in the scope you touch" bullet of
-  **Engineering judgment** says; outside, it becomes one `## Progress` **leave as is** line
-  in the record `references/doc-types.md` **The item model** defines, reason `minor`, and the
-  user is told, never a `## Follow-ups` line.
+  Inside a file the unit already changes, and when its fix does not spread as the "Scope
+  grows only on the user's say" bullet of **Engineering judgment** defines it, it is fixed
+  in the unit, a pure style nit raised as non-blocking instead, as the "Clean legacy in the
+  scope you touch" bullet of **Engineering judgment** says. Any other Minor becomes one
+  `## Progress` **leave as is** line in the record `references/doc-types.md` **The item
+  model** defines, reason `minor`, and the user is told; it gets no `## Follow-ups` line
+  and no `DEBT:` note.
 
 Categorize by *actual* severity — not everything is Critical, and a nitpick is
 never Critical. In a fresh review, acknowledge what was done well before listing issues.

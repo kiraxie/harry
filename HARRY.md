@@ -33,6 +33,8 @@ Never read a file that may hold credentials — dotfiles, `.env`, shell rc files
 
 For a bug, find the root cause before any fix, and fix at the source: grep every caller and put the guard where they all route through. After three failed fixes of one hypothesis (infra flakes don't count), stop and question the design. Techniques → `references/root-cause-tracing.md`.
 
+Recommend a fix for a review finding when what goes wrong crosses a red line, an acceptance criterion is unmet, something is lost today, code in use has no test, or code is unused or abstracts ahead of its callers; otherwise leave it as is, a small cleanup in a file already changing aside. When even the smallest fix at the source would change how something that works now behaves, or would need a migration or mechanism of its own, recommend a limitation, ahead of the cleanest fit: the bug stays, and a `DEBT:` note says when it goes wrong and when it is worth fixing. For a red line or an unmet criterion, ask the user instead. Judge a red line by what goes wrong, not by its fix.
+
 ## Evidence
 
 No completion claim without fresh evidence: run the command, read the output (exit code, failure count), then claim. No "should", "probably" or "seems" in place of verification. An agent's report of success is not evidence; check the diff. → `references/claim-evidence.md`.

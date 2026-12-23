@@ -39,10 +39,18 @@ sources apply. Skip anything already recorded, by the "Already recorded" bullet 
 
 List every leftover once, each with where it came up (the turn, or `file:line`), one line
 of the original words, the missing outcome (not answered, not done, not recorded), and the
-session's recommendation, from the real check and the related check of the "Scope grows
-only on the user's say" bullet of `references/review-rubric.md` **Engineering judgment**.
-**fix now** is closed in this check: **backlog** only when it is real and related,
-otherwise **leave as is**, AC or no AC. At stage `in progress` two kinds differ, since the
+session's recommendation, mapped from the one the "Scope grows only on the user's say"
+bullet of `references/review-rubric.md` **Engineering judgment** gives it, with that
+bullet's evidence line. **fix now** is closed in this check, AC or no AC:
+
+- **fix now** or **ask** there → **backlog** when it is related, as the "Pull related
+  changes into the same PR" bullet of `references/review-rubric.md` **Engineering
+  judgment** defines it, otherwise **leave as is**;
+- **limitation** there → **leave as is**, its reason `limitation, no note`, since this
+  check commits nothing;
+- **leave as is** there → **leave as is**.
+
+At stage `in progress` two kinds differ, since the
 unit is still building its AC:
 
 - each AC not passed and each `## Progress` line that defers something is listed apart,

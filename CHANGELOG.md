@@ -13,6 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer adds lines for worktrees or metrics work dirs: those dirs now ignore
   themselves when harry uses them. Lines an earlier sync added stay in your file,
   and `--remove` leaves them there too.
+- **A review finding now says why it is worth acting on.** Each one names what is lost
+  today and what was checked. A real bug is recommended for fixing; something that would
+  only go wrong for a future caller, or that costs nothing today, is recommended to be
+  left as is. The rule applies in executing, finishing, `/triage`, the leftover check,
+  and in reviews outside the pipeline.
+- **A fix that would spread is recommended as a limitation.** When fixing a real bug
+  would change something that works, or need a mechanism of its own, harry recommends
+  leaving it, with a `DEBT:` note saying when it goes wrong and when it is worth fixing.
+  You approve each one. A red line or an unmet acceptance criterion is put to you as a
+  question instead, `/triage` included. When a smaller fix at the cause would not spread,
+  harry recommends that fix; in executing and finishing a second reviewer looks for one
+  before a serious finding reaches you. `/debt` lists a limitation once.
+- **A cause that comes back after its fix stops for you.** You choose between taking the
+  fix back and recording a limitation, or redesigning that part, and harry then carries
+  out either choice with its own tests and review. The fix check no longer
+  asks for a test that covers the whole class of problem.
 
 ### Fixed
 

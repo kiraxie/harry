@@ -66,12 +66,14 @@ its reason.
 Rule each row by the "Scope grows only on the user's say" bullet of
 `references/review-rubric.md` **Engineering judgment** and `references/review-rubric.md`
 **Severity**: real or not, how severe, and a disposition. A ruling of not real names the
-caller searched for in its reason. The three disposition names map that rule's outcomes:
+caller or the loss searched for in its reason, and every other reason is that rule's
+evidence line. The four disposition names map that rule's recommendations:
 
-- **fix** — the rule has it fixed, or recommends fix now;
-- **not worth fixing** — the rule leaves it as is;
-- **record as limitation** — the rule leaves it as is, and a reader or user of this code
-  must know about it, such as a known gap or a ceiling.
+- **fix** — **fix now**;
+- **ask** — **ask**: the user chooses how to go on, and the reason names what the fix would
+  change;
+- **record as limitation** — **limitation**;
+- **not worth fixing** — **leave as is**.
 
 A finding the rule sends to the user is marked `user's call`, with the disposition its
 recommendation maps to.
@@ -111,10 +113,12 @@ One table, rows ordered by severity, every cell on one line: a `|` in a cell is 
 ```
 
 The referee column holds `holds`, or `⚠ ` followed by its line where it disagrees on a
-ruling or a fix. Under the table, the findings a ruling already made covers, each with
-its sources and that ruling. Then each **record as limitation** row gets a suggested
-destination — a tracker or knowledge base the project's steering (`CLAUDE.md`,
-`CLAUDE.local.md`) names, or a tool this session has connected, else `none found` — and a
-draft of the text to record there. Then one question: which rulings the user changes,
+ruling or a fix. A **record as limitation** or **ask** row reads `holds` when its ruling line
+holds and its fix line stops only because every fix spreads. Under the table, the findings a ruling already made covers, each with
+its sources and that ruling. Then each **record as limitation** row gets a draft of
+the `DEBT:` note that rule sets and the line it goes on. Where no note can sit, the draft
+comes with a suggested destination instead: a tracker or knowledge base the project's
+steering (`CLAUDE.md`, `CLAUDE.local.md`) names, or a tool this session has connected, else
+`none found`. Then one question: which rulings the user changes,
 the `⚠` rows first — or, when the referee column reads `not checked`, whether to dispatch
 the referee again before ruling.

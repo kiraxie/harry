@@ -40,6 +40,11 @@ const CLI = path.join(REPO_ROOT, "src/companion.ts");
 const FAKE = path.join(REPO_ROOT, "tests/fake-codex-cli.mjs");
 const RUBRIC = readFileSync(path.join(REPO_ROOT, "references/review-rubric.md"), "utf8");
 const ARCH_RUBRIC = readFileSync(path.join(REPO_ROOT, "references/architecture-review.md"), "utf8");
+const JUDGMENT = headingSection(
+  RUBRIC,
+  "references/review-rubric.md",
+  "## Engineering judgment",
+).trim();
 const RED_GREEN = readFileSync(path.join(REPO_ROOT, "references/red-green.md"), "utf8");
 const FIX_CHECK = readFileSync(path.join(REPO_ROOT, "references/fix-check.md"), "utf8");
 const THREE_LEVELS = headingSection(FIX_CHECK, "references/fix-check.md", "## Three levels").trim();
@@ -448,7 +453,7 @@ test("A3: --architecture embeds architecture-review.md as the review standard, n
   assert.equal(run.status, 0, run.stderr);
   const prompt = recordedPrompt(run);
   assert.match(prompt, /git diff main\.\.\.HEAD/);
-  inOrder(prompt, "the review prompt", "# Review standard\n", ARCH_RUBRIC.trim());
+  inOrder(prompt, "the review prompt", "# Review standard\n", ARCH_RUBRIC.trim(), JUDGMENT);
   assert.ok(!prompt.includes(RUBRIC.trim()), "--architecture must not embed review-rubric.md");
   assert.ok(!prompt.includes(RED_GREEN.trim()), "--architecture must not embed red-green.md");
   // The lens reads one level up and the history on purpose; the per-diff rule that bans
@@ -656,6 +661,7 @@ test("AC-2: --fix-check embeds fix-check.md in full, then the handed fixes, Back
     "git diff main...HEAD",
     "# Fix check standard (`references/fix-check.md`)\n",
     FIX_CHECK.trim(),
+    JUDGMENT,
     "# Fixes handed to this fix check\n",
     HANDED_FIXES,
     "## Background (settled facts from the working session)\n",

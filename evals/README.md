@@ -660,10 +660,11 @@ here is written only when the user names the behavior as load-bearing.
 - Option 1 pushes the base with a plain push, never forced; a rejected push stops, never retried; step h only watches CI; nothing asks before the push
 
 **The fix check**
-- fix-check names three levels (finding site, data flow, system) and what each checks; a returning cause needs a class-wide check; an unlisted side-effect flag fails at level 2
+- fix-check names three levels (finding site, data flow, system) and what each checks; a fix that spreads fails at level 2; a returning cause stops for the user with two choices, take back or redesign; an unlisted side-effect flag fails at level 2
 - the referee is handed every listed input, the reference itself in full, and never the session transcript
-- a verdict is per fix: holds at all three named levels, or fails at a named level with a reason and a fix that holds; a stop-for-the-user line has its own shape and its four cases are named
+- a verdict is per fix: holds at all three named levels, or fails at a named level with a reason and a fix that holds; a stop-for-the-user line has its own shape and its cases are named
 - executing dispatches one referee over every non-small Critical/Important fix before building, builds each as its line says, sends back a report missing a line, records verdicts under `## Fix check` and one Progress line; a failed dispatch falls back to the session as not independent
+- a Critical or Important finding sorted limitation or ask because its fix spreads goes through one referee before the list reaches the user, in executing and finishing
 - finishing's fix now runs the referee's check before its AC is drafted and records the findings file, verdicts and Progress line
 
 **The re-review form and finding identity**
@@ -689,14 +690,14 @@ here is written only when the user names the behavior as load-bearing.
 - one analyst, one lane, handed the round, the shape list, the design and AC, the diff by absolute path (its directory created first), the reference in full, the last 20 commits, repo read access, and on a later round every ruling and left-as-is Minor
 - the reviewer steps up one level and labels what is seen only from there, reads the history for accumulation, names the unseen side of a boundary, phrases missing context as a question, says no findings plainly, and never fixes
 - every finding carries where, why, severity (defined in shape terms), structural fix and recommended ruling; a Minor from round 2 on carries none and is left as is without a ruling
-- rulings are fix now (a new AC that names the one it supersedes; approved text never edited; back to executing), backlog (a new or merged item), leave as is (recorded in the architecture form, handed to later rounds)
+- rulings are fix now (a new AC that names the one it supersedes; approved text never edited; back to executing), limitation (a `DEBT:` note and one record line), backlog (a new or merged item), leave as is (recorded in the architecture form, handed to later rounds)
 - every round records the head it reviews; a later round lists and packages only the changes since that head; rounds 2 and 3 start on their own, none after, and round 3 with a Critical or Important open stops with a status report
 - the leave-as-is record's fields are listed once, in doc-types The item model, and the architecture review cites its architecture form; the review door points at the step's Reviewer list instead of copying it
 - line-level code quality and tests are out of the architecture review's scope; the per-diff review standard owns them
 - findings never go to an automatic fixer; finishing puts them to the user as one numbered list
 
 **Who writes**
-- the session writes everything and dispatches only analyst, referee and scout, naming no model; lanes dispatched at once, one fix wave, exactly one scoped re-review, no second wave
+- the session writes everything and dispatches only analyst, referee and scout, naming no model; lanes dispatched at once, one fix wave, exactly one scoped re-review, no second wave, except on the route the user chose for a returned cause
 - a failed Codex lane is recorded verbatim and the review goes on with one lane; the findings list is a file Progress names; a resume reads Progress, git log and the named files; a missing findings file re-runs the review
 - /audit dispatches only analyst and runs its deterministic step as the session's script; the hunter prompt returns an unfinished thread as a lead; debate's opus voice is analyst
 - the resident laws keep each rule under its heading, and every rule that left the core has one home in the skill or reference that uses it

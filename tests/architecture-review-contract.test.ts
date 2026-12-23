@@ -62,7 +62,7 @@ test("AC-4: the architecture-review reference carries the five categories", () =
     );
 });
 
-test("AC-5: exactly three rulings — fix now, backlog, leave as is", () => {
+test("AC-5: exactly four rulings — fix now, limitation, backlog, leave as is", () => {
   const bullets = (text: string, arrow: string): string[] =>
     text
       .replace(/\*/g, "")
@@ -76,10 +76,10 @@ test("AC-5: exactly three rulings — fix now, backlog, leave as is", () => {
     "**Rulings.**",
     "No findings →",
   );
-  assert.deepEqual(bullets(rulings, "→"), ["fix now", "backlog", "leave as is"]);
+  assert.deepEqual(bullets(rulings, "→"), ["fix now", "limitation", "backlog", "leave as is"]);
 
   const out = section(read(ARCH_REVIEW), ARCH_REVIEW, "## Output", "Severity is judged");
-  assert.deepEqual(bullets(out, "—"), ["fix now", "backlog", "leave as is"]);
+  assert.deepEqual(bullets(out, "—"), ["fix now", "limitation", "backlog", "leave as is"]);
 });
 
 test("review-round-cap AC-5(c): brainstorming points at doc-types for the Follow-ups sources", () => {

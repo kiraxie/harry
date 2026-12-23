@@ -23,6 +23,12 @@ interface StandardFile {
   section?: string;
 }
 
+const JUDGMENT: StandardFile = {
+  file: "review-rubric.md",
+  heading: "Ruling standard (`references/review-rubric.md` **Engineering judgment**)",
+  section: "Engineering judgment",
+};
+
 const PER_DIFF: ReadonlyArray<StandardFile> = [
   { file: "review-rubric.md", heading: "Review standard" },
   { file: "red-green.md", heading: "Test standard (`references/red-green.md`)" },
@@ -146,7 +152,7 @@ export const MODES: {
   },
   architecture: {
     flag: "--architecture",
-    files: [{ file: "architecture-review.md", heading: "Review standard" }],
+    files: [{ file: "architecture-review.md", heading: "Review standard" }, JUDGMENT],
     target: (target) => reviewTarget(target, OUTSIDE_THE_SHAPES),
     onEmpty: "summary",
   },
@@ -168,7 +174,10 @@ export const MODES: {
   },
   "fix-check": {
     flag: "--fix-check",
-    files: [{ file: "fix-check.md", heading: "Fix check standard (`references/fix-check.md`)" }],
+    files: [
+      { file: "fix-check.md", heading: "Fix check standard (`references/fix-check.md`)" },
+      JUDGMENT,
+    ],
     target: fixCheckTarget,
     baseReason: "the unit's branch point",
     heading: "Fixes handed to this fix check",

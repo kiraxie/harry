@@ -2611,6 +2611,11 @@ var import_node_path21 = require("node:path");
 // src/lib/review-modes.ts
 var import_node_fs17 = require("node:fs");
 var import_node_path20 = require("node:path");
+var JUDGMENT = {
+  file: "review-rubric.md",
+  heading: "Ruling standard (`references/review-rubric.md` **Engineering judgment**)",
+  section: "Engineering judgment"
+};
 var PER_DIFF = [
   { file: "review-rubric.md", heading: "Review standard" },
   { file: "red-green.md", heading: "Test standard (`references/red-green.md`)" }
@@ -2699,7 +2704,7 @@ var MODES = {
   },
   architecture: {
     flag: "--architecture",
-    files: [{ file: "architecture-review.md", heading: "Review standard" }],
+    files: [{ file: "architecture-review.md", heading: "Review standard" }, JUDGMENT],
     target: (target) => reviewTarget(target, OUTSIDE_THE_SHAPES),
     onEmpty: "summary"
   },
@@ -2721,7 +2726,10 @@ var MODES = {
   },
   "fix-check": {
     flag: "--fix-check",
-    files: [{ file: "fix-check.md", heading: "Fix check standard (`references/fix-check.md`)" }],
+    files: [
+      { file: "fix-check.md", heading: "Fix check standard (`references/fix-check.md`)" },
+      JUDGMENT
+    ],
     target: fixCheckTarget,
     baseReason: "the unit's branch point",
     heading: "Fixes handed to this fix check",

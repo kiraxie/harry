@@ -53,15 +53,16 @@ Only one of `--spec` and `--context` can read stdin (`@-`).
 ## `--architecture`
 
 `--architecture` changes two things. It swaps the embedded standard: the prompt
-carries `references/architecture-review.md` in place of the per-diff standard.
+carries `references/architecture-review.md` and `references/review-rubric.md`
+**Engineering judgment** in place of the per-diff standard.
 And it scopes findings to the shapes the change adds or alters, rather than to
 the diff's lines. Everything else stays the same — target resolution, the
 read-only spawn, the output and failure handling. Run it by hand for an
 out-of-session architecture review in Codex, beside the one finishing dispatches
 (`skills/finishing/SKILL.md` **Architecture review**); pass everything that
-review's **Reviewer.** paragraph hands its reviewer, except
-`references/architecture-review.md` and the diff file, through `--context @<file>` —
-this mode embeds the one and computes the other. Pass `--base`: the start of the diff
+review's **Reviewer.** paragraph hands its reviewer, except the two reference texts and
+the diff file, through `--context @<file>` — this mode embeds the texts and computes the
+diff. Pass `--base`: the start of the diff
 `skills/finishing/SKILL.md` **Architecture review** hands its reviewer, so Codex reviews
 the same diff. The runtime does not require it — without it the target resolves as
 above, and a dirty tree would review the working tree, not the branch.
@@ -84,7 +85,7 @@ reviewed. It excludes `--architecture` and `--fix-check`.
 (`skills/executing/SKILL.md` **One fix wave**) out of session in Codex, by hand, before
 a finding's fix is built. Its file holds each finding with its proposed fix, and the paths of the
 unit's earlier findings files. The prompt carries `references/fix-check.md` in full
-and tells the reviewer to read the whole repo to trace each fix; it judges only the
+and `references/review-rubric.md` **Engineering judgment**, and tells the reviewer to read the whole repo to trace each fix; it judges only the
 handed fixes. Pass through `--context @<file>` what `references/fix-check.md`
 **What you are handed** lists for level 3, except the earlier findings files: the
 `--fix-check` file already names them, and they hold verdicts (**`--context`**,
