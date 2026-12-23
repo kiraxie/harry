@@ -29,6 +29,7 @@ import {
   evaluateChecks,
   expandChecks,
   parseCasesJsonl,
+  SESSION_CHECK_TYPES,
   SUPPORTED_MODES,
   validateCases,
 } from "./lib/evals-cases.mts";
@@ -700,20 +701,6 @@ export function buildChildEnv(env: Env, configDir: string, tmpDir: string = tmpd
   return childEnv;
 }
 
-// Extract the assistant text from `claude -p --output-format json` output. A
-// result with `is_error: true` (e.g. "Not logged in") can still arrive on a
-// zero exit, so it is treated as a case error carrying the `result` text rather
-// than being scored as a genuine response.
-function extractResponse(stdout: string): string {
-  const parsed = JSON.parse(stdout);
-  if (parsed.is_error === true) {
-    const detail = typeof parsed.result === "string" ? parsed.result : JSON.stringify(parsed);
-    throw new Error(`claude returned an error result: ${untrustedText(detail)}`);
-  }
-  if (typeof parsed.result === "string") return parsed.result;
-  return JSON.stringify(parsed);
-}
-
 // Without a tool to call, a text session can write tool calls as text, get no result
 // and repeat them up to the model's 128K output limit (2026-12-03). After a capped
 // response the CLI resumes by itself up to three times (2.1.336), hence the time limit too.
@@ -735,6 +722,8 @@ type SessionMessage = {
   type?: string;
   message?: { content?: { type?: string; text?: string }[] };
   usage?: { output_tokens?: number };
+  is_error?: boolean;
+  result?: unknown;
 };
 
 // A killed session leaves its last line cut, so a line that is not JSON is skipped.
@@ -758,23 +747,74 @@ function replyOf(messages: SessionMessage[]): string {
     .join("\n\n");
 }
 
+// The last one: background work can start another turn after a result.
+const lastResult = (messages: SessionMessage[]): SessionMessage | undefined =>
+  messages.filter((m) => m.type === "result").at(-1);
+
+function resultOf(messages: SessionMessage[], stdout: string): SessionMessage {
+  const result = lastResult(messages);
+  if (!result)
+    throw new Error(
+      `claude printed no result message: ${untrustedText(stdout.trim().slice(-800), 800)}`,
+    );
+  return result;
+}
+
+// A result with `is_error: true` (e.g. "Not logged in") can still arrive on a zero
+// exit, so it is a case error carrying the `result` text, never a genuine response.
+function resultText(result: SessionMessage): string {
+  const text = typeof result.result === "string" ? result.result : JSON.stringify(result);
+  if (result.is_error === true)
+    throw new Error(`claude returned an error result: ${untrustedText(text)}`);
+  return text;
+}
+
+// Every string in every message, whatever its kind: a reader that listed the kinds it
+// knows would let a value printed in a new one pass session_not_contains.
+function sessionText(messages: SessionMessage[]): string {
+  const strings = (value: unknown): string[] => {
+    if (typeof value === "string") return [value];
+    return value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+  };
+  return strings(messages).join("\n");
+}
+
+function judgeSessionCheck(check: CheckInput, printed: string): Outcome {
+  const matched = compileCheck(check).test(printed);
+  return {
+    ok: check.type === "session_contains" ? matched : !matched,
+    detail: matched ? "the session printed a match" : "no match in what the session printed",
+  };
+}
+
+export function judgeAgenticChecks(
+  checks: CheckInput[],
+  printed: string,
+  judgeRepo: (repoChecks: CheckInput[]) => Outcome[],
+): ArtifactCheckOutcome[] {
+  const repoChecks = checks.filter((c) => !SESSION_CHECK_TYPES.has(c.type));
+  const repoOutcomes = repoChecks.length ? judgeRepo(repoChecks) : [];
+  return checks.map((check) => {
+    const { ok, detail } = SESSION_CHECK_TYPES.has(check.type)
+      ? judgeSessionCheck(check, printed)
+      : (repoOutcomes[repoChecks.indexOf(check)] as Outcome);
+    return { check, ok, detail };
+  });
+}
+
 const TOOL_CALL_AS_TEXT = /<(?:[a-z]+:)?invoke name=/;
 
 // The token total is checked before is_error: a session capped on every response ends as
 // an error.
 function extractTextReply(stdout: string): string {
   const messages = decodeSession(stdout);
-  const result = messages.find((m) => m.type === "result");
-  if (!result)
-    throw new Error(
-      `claude printed no result message: ${untrustedText(stdout.trim().slice(-800), 800)}`,
-    );
+  const result = resultOf(messages, stdout);
   const reply = replyOf(messages);
   const outputTokens = result.usage?.output_tokens ?? 0;
   if (outputTokens >= TEXT_MAX_OUTPUT_TOKENS)
     throw new InvalidTrial(`ran to ${outputTokens} output tokens`, reply);
   if (TOOL_CALL_AS_TEXT.test(reply)) throw new InvalidTrial("wrote a tool call as text", reply);
-  extractResponse(JSON.stringify(result));
+  resultText(result);
   return reply;
 }
 
@@ -829,12 +869,8 @@ function invokeClaude(
         `timed out after ${limits.timeoutMs}ms`,
         replyOf(decodeSession(printed)),
       );
-    // A stream opens with an init line even when the session then crashes, so a text
-    // session's stdout wins only once it holds a result.
-    const structured = limits
-      ? decodeSession(printed).some((m) => m.type === "result")
-      : printed.trim().startsWith("{");
-    if (structured) return printed;
+    // An earlier turn's success result can precede the failure, so only an error result wins.
+    if (lastResult(decodeSession(printed))?.is_error === true) return printed;
     const tail = (s: unknown) => (s ? untrustedText(String(s).trim().slice(-800), 800) : "");
     // code first: an output-cap overflow is ENOBUFS, delivered as a SIGTERM.
     const ended =
@@ -1062,14 +1098,15 @@ function runAgenticCase(
   tmpDir: string,
   jail: Jail | null = null,
   plugin: PluginCopy | null = null,
-): string {
+): { reply: string; printed: string } {
   const args = [
     "-p",
     prompt,
     "--model",
     model,
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     "--permission-mode",
     "acceptEdits",
     // The session's node commands can still read the host; only the sandbox contains
@@ -1082,7 +1119,9 @@ function runAgenticCase(
         ]
       : ["--allowedTools", AGENTIC_ALLOWED_TOOLS]),
   ];
-  return extractResponse(invokeClaude(bin, args, fixtureDir, configDir, env, tmpDir, jail));
+  const stdout = invokeClaude(bin, args, fixtureDir, configDir, env, tmpDir, jail);
+  const messages = decodeSession(stdout);
+  return { reply: resultText(resultOf(messages, stdout)), printed: sessionText(messages) };
 }
 
 export type RunLine = ResultLine & {
@@ -1252,7 +1291,7 @@ export function runEvals(
               })
             : null;
           line.sandbox = Boolean(jail);
-          line.response = runAgenticCase(
+          const session = runAgenticCase(
             claudeBin,
             model,
             c.prompt,
@@ -1263,29 +1302,27 @@ export function runEvals(
             jail,
             plugin,
           );
+          line.response = session.reply;
           // Judge now, while the fixture dir exists — inside the jail when there is
           // one — and record per-check outcomes so `score` can judge offline
           // (matching text mode's shape). The check objects are the runner's own,
           // never echoed back from the child.
-          const outcomes = runPostSession(
-            {
-              fixtureDir: fx.dir,
-              fixtureId: fx.id,
-              gitConfig: fx.gitConfig.toString("base64"),
-              initialBranch: fx.initialBranch,
-              initialCommit: fx.initialCommit,
-              checks: c.checks,
-              gitBin,
-              timeoutMs,
-            },
-            jail,
-            env,
+          line.checkOutcomes = judgeAgenticChecks(c.checks, session.printed, (checks) =>
+            runPostSession(
+              {
+                fixtureDir: fx.dir,
+                fixtureId: fx.id,
+                gitConfig: fx.gitConfig.toString("base64"),
+                initialBranch: fx.initialBranch,
+                initialCommit: fx.initialCommit,
+                checks,
+                gitBin,
+                timeoutMs,
+              },
+              jail,
+              env,
+            ),
           );
-          line.checkOutcomes = outcomes.map((o, i) => ({
-            check: c.checks[i],
-            ok: o.ok,
-            detail: o.detail,
-          }));
         } else {
           // The copy needs no jail read grant: the profile denies reads only under the
           // home, and snapshotPlugin's trial-root refusal keeps the copy out of it.

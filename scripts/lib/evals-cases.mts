@@ -7,7 +7,9 @@ export type AgenticCheckType =
   | "repo_grep"
   | "repo_grep_absent"
   | "commit_message_matches"
-  | "test_command_passes";
+  | "test_command_passes"
+  | "session_contains"
+  | "session_not_contains";
 export type CheckType = TextCheckType | AgenticCheckType;
 
 export interface CheckInput {
@@ -37,7 +39,12 @@ const TIERS = ["trivial", "standard", "major"];
 // A tier declaration: "**Tier: Major**", "**Tier:** Major", "tier is Major", "Tier: Major".
 // A bare tier word ("a major change") is not one.
 const TIER_DECLARATION = String.raw`(?:\*\*\s*tier\s*:?\s*\**\s*|\btier\s*(?:is|:)\s*\**\s*)`;
+export const SESSION_CHECK_TYPES: ReadonlySet<string> = new Set([
+  "session_contains",
+  "session_not_contains",
+]);
 const AGENTIC_CHECK_TYPES = new Set([
+  ...SESSION_CHECK_TYPES,
   "git_created_branch",
   "git_no_new_commits_on_initial",
   "file_contains",
@@ -48,6 +55,7 @@ const AGENTIC_CHECK_TYPES = new Set([
   "test_command_passes",
 ]);
 const PATTERN_CHECK_TYPES = new Set([
+  ...SESSION_CHECK_TYPES,
   "regex_must",
   "regex_must_not",
   "file_contains",

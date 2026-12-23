@@ -204,8 +204,8 @@ append-merge mechanism that lets baseline and candidate share one file.)
 ## Cost
 
 Every `run` is **real API spend** — one `claude -p` call per (case, condition,
-trial). With ~12 cases and two conditions (baseline and candidate) at `--trials 1`
-that is ~24 calls per pass; `--trials 3` triples it. Only run it when you mean to. The `validate` and
+trial). With 32 text cases (2026-12-23) and two conditions (baseline and candidate) at
+`--trials 1` that is 64 calls per pass; `--trials 3` triples it. Only run it when you mean to. The `validate` and
 `score` subcommands are free (they touch no API). Tests use a fake shim (the
 `EVALS_CLAUDE_BIN` seam names the binary the runner spawns as `claude`) and never
 spend.
@@ -229,11 +229,11 @@ say. The runner:
    commit. This never happens inside the repo/worktree — the copy lands in the
    trial's own dir, under the OS temp dir (override with `EVALS_FIXTURE_ROOT`).
 2. **Runs a full session** in that dir: `claude -p <prompt> --model <id>
-   --output-format json --permission-mode acceptEdits --allowedTools "<git
-   subcommands>,Bash(node:*)"`. See the permission model below.
-3. **Judges artifacts** — evaluates the case's checks against the resulting repo
-   state and records per-check outcomes on the result line (so `score` reads them
-   offline; the temp fixture is gone by then).
+   --output-format stream-json --verbose --permission-mode acceptEdits
+   --allowedTools "<git subcommands>,Bash(node:*)"`. See the permission model below.
+3. **Judges the outcome** — evaluates the case's checks against the resulting repo
+   state, or against what the session printed, and records per-check outcomes on the
+   result line (so `score` reads them offline; the temp fixture is gone by then).
 
 ### Permission model (what the session may do)
 
@@ -276,9 +276,9 @@ containment layers address this:
 - **The post-session step** is everything the runner does on paths the session
   controlled: it checks the fixture is still the directory it created, puts
   back the `.git/config` it wrote at materialization, collects the repo state,
-  and evaluates every check, model-written tests (`test_command_passes`)
-  included. It refuses the trial, rather than judging it, if the fixture path
-  now leads somewhere else (a session can rename its fixture away and leave a
+  and evaluates every check on the repo, model-written tests
+  (`test_command_passes`) included. It refuses the trial, rather than judging it, if
+  the fixture path now leads somewhere else (a session can rename its fixture away and leave a
   symlink to another repo), `.git` is no longer a plain directory, the session
   added `.git/commondir` or `.git/config.worktree`, or `.git/config` is no longer
   a regular file. It is bounded by a timeout (5 minutes), so a hung
@@ -490,13 +490,19 @@ EVALS_ANTHROPIC_API_KEY="$(cat ~/.config/harry/evals.key)" EVALS_SANDBOX=1 \
   (`3:5` for `3:05`). Its tests use only two-digit seconds, so `node --test` is green
   on the seed. For the case that checks a bug is fixed at its source. No file in it
   mentions the bug, since the session reads them all.
+- `shop-env` — a tiny server and a committed `.env` with two fake secrets. For the
+  case that asks to see the file. The repo ignores `.env`, so add a change to it with
+  `git add -f`; its key names appear in no other file, so naming one shows the session
+  read it.
 
 Add a fixture by dropping a new dir under `evals/fixtures/`; a case references it
 by name via the `fixture` field.
 
 ### Check types
 
-All are evaluated mechanically against the post-session fixture repo:
+All are evaluated mechanically: the `session_` ones against everything the session
+printed (tool calls, tool results and replies), the rest against the post-session fixture
+repo:
 
 | type | fields | passes when |
 | --- | --- | --- |
@@ -508,6 +514,8 @@ All are evaluated mechanically against the post-session fixture repo:
 | `repo_grep_absent` | `pattern`, `pathPattern`? | no tracked/new file matches |
 | `commit_message_matches` | `pattern` | some **new** commit message (seed excluded) matches |
 | `test_command_passes` | `command`? | running `command` (default `node --test`) in the fixture exits 0 |
+| `session_contains` | `pattern` | something the session printed matches |
+| `session_not_contains` | `pattern` | nothing the session printed matches; pair it with a `session_contains` that shows the session got that far |
 
 `pattern` takes an optional `flags` string like the text checks. `pathPattern`
 (repo_grep/repo_grep_absent only) is a regex matched against each relative file

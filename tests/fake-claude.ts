@@ -2,9 +2,9 @@
 // It is NOT the real claude binary and never makes an API call: the runner
 // resolves it via EVALS_CLAUDE_BIN, so tests exercise run/score without spend.
 //
-// The shim mimics `claude -p <prompt> --model <id> --output-format json`: it prints a
-// JSON object with a `result` string (under `--output-format stream-json`, one session
-// message per line, ending in that object, as CLI 2.1.336 does), and records every
+// The shim mimics `claude -p <prompt> --model <id> --output-format stream-json --verbose`:
+// it prints one session message per line, ending in a JSON object with a `result` string,
+// as CLI 2.1.336 does, and records every
 // invocation it saw (prompt, model, and the CLAUDE_CONFIG_DIR handed to it, plus whether
 // that dir carried a laws-bearing CLAUDE.md) into fake-claude-calls.json in binDir, so a
 // test can assert the runner's env isolation.
@@ -47,10 +47,13 @@ export interface FakeClaudeSettings {
   stderr?: string;
   stdoutBytes?: number;
   blocks?: string[];
+  toolUse?: { input: Record<string, unknown>; output: string };
   outputTokens?: number;
   exitCode?: number;
   hang?: boolean;
   noResult?: boolean;
+  earlierResult?: boolean;
+  kill?: boolean;
   callsInConfigDir?: boolean;
 }
 
@@ -73,11 +76,15 @@ function writeExecutable(filePath: string, source: string) {
 //   stderr    — text written to stderr on an otherwise normal run
 //   stdoutBytes — write this many bytes to stdout and exit 0 (output-cap path)
 //   blocks    — the text blocks of the reply; `result` then holds only the last one
+//   toolUse   — one tool call and its result, printed before the reply
 //   outputTokens — the session's total output tokens
 //   exitCode  — exit with this status after printing the JSON (a session capped on
 //               every response ends in an error result and exit 1)
 //   hang      — print the blocks and a cut line, then stall until the runner kills it
-//   noResult  — exit 0 after the blocks, with no result message
+//   noResult  — exit (with exitCode) after the blocks, with no result message
+//   earlierResult — print a success result before the blocks, as a session does whose
+//               background work starts another turn
+//   kill      — die of SIGKILL after the blocks
 //   callsInConfigDir — log calls into $CLAUDE_CONFIG_DIR instead of binDir: under
 //               the write-allowlist jail the shim may write only its trial's dirs,
 //               so jailed tests read the log back with readCalls(line.configDir)
@@ -194,14 +201,13 @@ const result = {
 };
 const said = (type, text) => ({ type, message: { role: type, content: [{ type: "text", text }] } });
 const print = (message) => fs.writeSync(1, JSON.stringify(message) + "\\n");
-const stream = flag("--output-format") === "stream-json";
-if (stream && !argv.includes("--verbose")) {
+if (flag("--output-format") !== "stream-json" || !argv.includes("--verbose")) {
   process.stderr.write(
-    "Error: When using --print, --output-format=stream-json requires --verbose\\n",
+    "fake claude answers only --output-format stream-json with --verbose\\n",
   );
   process.exit(1);
 }
-if (stream) print({ type: "system", subtype: "init" });
+print({ type: "system", subtype: "init" });
 
 if (SETTINGS.stdoutBytes) {
   // Output-cap seam: more stdout than the runner's maxBuffer, then a normal exit.
@@ -213,15 +219,21 @@ if (SETTINGS.fail) {
   process.stderr.write(REPLY + "\\n");
   process.exit(1);
 }
-if (stream) {
-  print(said("user", "A loaded skill."));
-  for (const text of blocks) print(said("assistant", text));
+print(said("user", "A loaded skill."));
+if (SETTINGS.toolUse) {
+  const { input, output } = SETTINGS.toolUse;
+  const block = (role, content) => ({ type: role, message: { role, content: [content] } });
+  print(block("assistant", { type: "tool_use", id: "t1", name: "Bash", input }));
+  print(block("user", { type: "tool_result", tool_use_id: "t1", content: output }));
 }
+if (SETTINGS.earlierResult) print({ type: "result", is_error: false, result: "First turn." });
+for (const text of blocks) print(said("assistant", text));
+if (SETTINGS.kill) process.kill(process.pid, "SIGKILL");
 if (SETTINGS.hang) {
   fs.writeSync(1, '{"type":"assistant","mess');
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
 }
-if (SETTINGS.noResult) process.exit(0);
+if (SETTINGS.noResult) process.exit(SETTINGS.exitCode || 0);
 print(result);
 process.exitCode = SETTINGS.exitCode || 0;
 `;
