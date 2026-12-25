@@ -5,10 +5,36 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.31.0] - 2026-12-25
+
+### Added
+
+- **You choose the second and third agents.** Four plugin settings pick who gives the
+  second opinion (`codex`, `gemini` or `claude`; the third can be `none`) and a model
+  for each. Change them with `/plugin configure harry@kiraxie`, then restart Claude
+  Code. The second agent runs `review`, `ask` and `rethink`; `debate` is Opus plus
+  both. With the settings unchanged, Codex still goes first and Gemini is third.
+- **Gemini and Claude can run reviews, read-only.** Gemini runs on macOS only, inside
+  `sandbox-exec`. One gap is left: a command it runs could restart or disable a macOS
+  background job you already have loaded, so do not point it at code you do not trust.
+  Claude gets only file reading and search, with the diff in its prompt.
 
 ### Changed
 
+- **Breaking: harry needs Claude Code 2.1.271 or later.** The plugin settings need it.
+- **Breaking: the third agent takes over when the second one fails.** This covers an
+  agent that is not installed, fails, is out of quota, gives no answer or runs too long.
+  The result says who answered and why the first did not. Before, a failed Codex run
+  simply failed. Set `third_agent` to `none` to keep that.
+- **Breaking: every agent stops after 30 minutes.** Before, there was no limit.
+- **Breaking: `setup` reports on both agents.** The shape of its `--json` output changed
+  with it.
+- **An unfinished answer no longer looks like a finished one.** An answer gets its final
+  file name only when the run succeeds. Otherwise its text is moved into that run's log.
+- **The laws mask credentials in tool output, and ask you less.** Anything in tool output
+  that could be a credential is masked before it is shown. Temporary files the session
+  made itself can be deleted without asking. Only an unclear point that would change the
+  work or touches a red line is put to you. Run `/harry:sync` to get the new laws.
 - **`/harry:sync` adds only `.local/` and `CLAUDE.local.md` to `.gitignore`.** It no
   longer adds lines for worktrees or metrics work dirs: those dirs now ignore
   themselves when harry uses them. Lines an earlier sync added stay in your file,
