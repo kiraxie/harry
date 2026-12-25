@@ -32,7 +32,7 @@ Then compare that upstream diff against harry's customized version and decide �
 - **`review`'s design upstream was `codex-plugin-cc`** — originally ported for the (now-removed)
   Copilot backend. `codex-plugin-cc` is retired to `historical_sources` (2026-09-17): the vendored
   in-process runtime it fed (`src/lib/codex/`) is deleted, and `review` now spawns
-  the Codex CLI directly, running no code ported from it. Attribution only — do not sync.
+  the user's second agent's CLI directly, running no code ported from it. Attribution only — do not sync.
 - `debate` / `ask` / `status` / historically `result` (retired for lack of a shipped producer, 2026-07;
   `status` itself retired 2026-09-17 alongside the vendored runtime it read quota off of) were
   originally designed against `copilot-plugin-cc` (see `upstream.json`'s `derived[].from` for that

@@ -6,11 +6,11 @@ import { fileURLToPath } from "node:url";
 import { LINE_END_RE } from "./lines.ts";
 import { commandFiles } from "./prose-dirs.ts";
 
-// harry passes no model to Codex: `review` and `ask` spawn the Codex CLI without
-// `-m`, so `~/.codex/config.toml` decides. The doors are the prose a consumer
-// acts on, and a model id there reads as a claim about what harry sends. This
-// guard keeps them from regrowing one — the same drift the old per-lane pins had,
-// when a door kept naming `gpt-5.6-sol` long after an account could not reach it.
+// The model an agent runs on is the user's: a plugin setting, or the CLI's own
+// configuration when that is empty. The doors are the prose a consumer acts on, and
+// a model id there reads as a claim about what harry sends. This guard keeps them
+// from regrowing one — the same drift the old per-lane pins had, when a door kept
+// naming `gpt-5.6-sol` long after an account could not reach it.
 //
 // Out of scope, on purpose: upstream.json records history, not what harry sends.
 //
@@ -19,8 +19,8 @@ import { commandFiles } from "./prose-dirs.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
-/** Any `gpt-<major>[.<minor>][-<name>]` id — suffix-less ids (`gpt-5.5`) are claims too. */
-const MODEL_ID_RE = /gpt-\d+(?:\.\d+)?(?:-[a-z]+)?/g;
+/** Any `gpt-` or `gemini-<major>[.<minor>][-<name>]` id — suffix-less ids (`gpt-5.5`) are claims too. */
+const MODEL_ID_RE = /\b(?:gpt|gemini)[- ]\d+(?:\.\d+)?(?:[- ][a-z]+)?/gi;
 
 const UNAVAILABILITY_MARKERS = [/not supported/i, /\b400\b/, /why not/i, /reject/i];
 
@@ -43,7 +43,7 @@ test("no door claims a model harry sends", () => {
   assert.deepEqual(
     claims,
     [],
-    "a door names a model as if harry sent it; the Codex config decides",
+    "a door names a model as if harry sent it; the user's settings decide",
   );
 });
 
@@ -56,6 +56,7 @@ test("the scan sees a model id and the exception is narrow", () => {
   // A suffix-less id is still a claim, and a suffixed one matches whole.
   assert.deepEqual("- the gpt voice runs `gpt-5.5`.".match(MODEL_ID_RE), ["gpt-5.5"]);
   assert.deepEqual("uses gpt-5.6-luna here".match(MODEL_ID_RE), ["gpt-5.6-luna"]);
+  assert.deepEqual('--model "Gemini 4 Argon (High)"'.match(MODEL_ID_RE), ["Gemini 4 Argon"]);
   assert.equal(excused(staleClaim), false, "a stale claim must NOT be excused");
   assert.equal(excused(honestNote), true, "the documented rejection must be excused");
 });

@@ -19,6 +19,7 @@ const STAMP = "YYYYMMDD-hhmmss";
 
 const OUTPUT_EXT = ".md";
 const LOG_EXT = ".log";
+const PARTIAL_EXT = `${OUTPUT_EXT}.partial`;
 
 function runFileStem(prefix: string, now: Date, n: number): string {
   const p = (v: number, width = 2): string => String(v).padStart(width, "0");
@@ -34,10 +35,14 @@ function runFileStem(prefix: string, now: Date, n: number): string {
   return `${prefix}-${stamp}${n === 1 ? "" : `-${n}`}`;
 }
 
+export function partialPathOf(outputPath: string): string {
+  return outputPath.slice(0, -OUTPUT_EXT.length) + PARTIAL_EXT;
+}
+
 function runFilePattern(prefix: string): RegExp {
   const literal = (v: string): string => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const stamp = STAMP.replace(/[A-Za-z]/g, "\\d");
-  const ext = [OUTPUT_EXT, LOG_EXT].map(literal).join("|");
+  const ext = [OUTPUT_EXT, LOG_EXT, PARTIAL_EXT].map(literal).join("|");
   return new RegExp(`^${literal(prefix)}-${stamp}(?:-\\d+)?(?:${ext})$`);
 }
 
@@ -94,14 +99,9 @@ export function pruneRunFiles(
 }
 
 /**
- * Narrow the `-o` file to owner-only (0600) once codex has run, whether the run
- * succeeded or not: codex creates it with its own umask, and it can quote files
- * the model read. No file (codex never wrote one) is not an error.
+ * An agent may write its answer as a new file with its own umask, and the answer can
+ * quote files the model read.
  */
-export function narrowOutput(outputPath: string): void {
-  try {
-    chmodSync(outputPath, 0o600);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
+export function narrowOutput(path: string): void {
+  chmodSync(path, 0o600);
 }

@@ -19,12 +19,7 @@ const WILDCARD_ALLOWLIST: { file: string; rule: string; reason: string }[] = [
   {
     file: "commands/debate.md",
     rule: ownScript('dist/companion.cjs" ask:*'),
-    reason: "the gpt voice is the plugin's own read-only ask; the prompt argument varies",
-  },
-  {
-    file: "commands/debate.md",
-    rule: "agy:*",
-    reason: "the gemini voice; what agy -p can do is unknown, so narrowing it gains nothing",
+    reason: "two voices are the plugin's own read-only ask; the prompt argument varies",
   },
   {
     file: "commands/review.md",

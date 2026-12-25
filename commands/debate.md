@@ -1,7 +1,7 @@
 ---
-description: Three frontier models (opus, gpt via Codex, gemini-4-argon) reason independently, debate their disagreements over two fixed rounds, then Claude synthesizes a neutral verdict.
+description: Opus and your second and third agents (codex, gemini or claude, by the plugin settings) reason independently, debate their disagreements over two fixed rounds, then Claude synthesizes a neutral verdict.
 argument-hint: '"<topic>" [--context <text|@file|@->]'
-allowed-tools: Read, Agent, Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask:*), Bash(agy:*), Bash(mktemp -d -t harry-prompt.XXXXXX), AskUserQuestion
+allowed-tools: Read, Agent, Bash(node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask:*), Bash(mktemp -d -t harry-prompt.XXXXXX), AskUserQuestion
 ---
 
 # Three-Model Debate
@@ -13,20 +13,27 @@ synthesize. The structure is **fixed at two rounds**; do not add or skip rounds.
 Raw slash-command arguments:
 `$ARGUMENTS` (the topic, plus optional `--context`).
 
-Cost note: gpt runs on your Codex/ChatGPT subscription (token-quota consumption,
-not a per-request charge). opus runs on your Claude subscription, gemini on your
-Google subscription via `agy`.
+Cost note: each voice runs on the user's own subscription for that CLI.
 
 ## The three voices (fixed routing — do not substitute)
 
 | Voice | How you call it |
 |-------|-----------------|
 | `opus` | Dispatch `harry:analyst` via the Agent tool; it runs opus at high effort, so pass no `model`. |
-| `gpt` | Bash: `node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask "$(cat '<D>/prompt.md')" --reasoning high`, run with `run_in_background: true` (a high-effort `ask` turn — harry sets no timeout of its own on the `codex exec` call it spawns — can run past the 10-min foreground Bash timeout — see below) |
-| `gemini` | Bash: `agy -p "$(cat '<D>/prompt.md')" --model "Gemini 4 Argon (High)" --print-timeout 20m`, run with `run_in_background: true` (the foreground Bash timeout caps at 10m, below Gemini's worst case — see below) |
+| second: `${user_config.second_agent}` | the Bash call below with `--only second` |
+| third: `${user_config.third_agent}` | the same call with `--only third`; when the setting is `none`, there is no third voice |
 
-`${CLAUDE_PLUGIN_ROOT}` is set by Claude Code when this command runs. The `ask` and
-`agy` calls are single-shot stateless calls, so the **entire** prompt (including all
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask --only <second|third> --second "${user_config.second_agent}" --second-model "${user_config.second_model}" --third "${user_config.third_agent}" --third-model "${user_config.third_model}" "$(cat '<D>/prompt.md')" --reasoning high
+```
+
+Run both calls with `run_in_background: true`: a turn can take longer than the 10-minute
+foreground Bash timeout. Below, `<second>` and `<third>` stand for the agent names in the
+table; when both settings name the same agent, write them as `<agent> (second)` and
+`<agent> (third)`.
+
+`${CLAUDE_PLUGIN_ROOT}` is set by Claude Code when this command runs. Each `ask` call is
+stateless, so the **entire** prompt (including all
 prior-round context) must be in that one string. That string carries the user's
 topic and the other voices' text, so it never goes into shell source: make a
 directory per prompt with `mktemp -d -t harry-prompt.XXXXXX`, write the prompt to
@@ -39,44 +46,27 @@ remove its directory with
 `rmdir` refuses a directory holding anything else.
 `opus` (Agent tool) takes the prompt directly.
 
-**`agy` is slow and high-variance — plan for it.** `agy -p` has answered the
-same prompt in under half a minute on some runs and in 18+ minutes on others
-(measured on Gemini 3.1 Pro), unrelated to prompt length or formatting, and `--print-timeout`
-does not reliably cap the wait. Consequences for the conductor:
-- Run the gemini call with `run_in_background: true` — a backgrounded Bash task
-  is not subject to the 10-min foreground timeout, so an 18-min Gemini turn can
-  still land (a foreground call would be killed at 10m, below Gemini's worst
-  case). `gpt` gets the same treatment for the same reason (a high-effort `ask`
-  turn is not guaranteed to land inside 10 minutes either — see the table
-  above). This also keeps a slow leg from blocking the others: dispatch all
-  three, then collect `gpt` and gemini whenever they land.
-- It usually succeeds eventually (exit 0 with a real answer); treat a true >20-min
-  hang, not mere slowness, as failure. If gemini fails twice, proceed with a
-  **two-voice debate** (opus + gpt) and say so explicitly in the final report
-  rather than blocking the whole debate on the slowest leg.
-- `Gemini 4 Argon (Low)` is the lower-effort option, but the fixed routing calls
-  for High, so only drop to Low if the user opts in.
+**A voice that fails.** Gate on the exit code. A failed `ask` call exits non-zero and
+prints exactly three lines to stdout: `# Ask Failed`, a blank line, and one reason line,
+which goes into the report. Whatever it prints, never relay a failed run as that voice's
+position. No other agent stands in for a voice. The companion stops a call at 30 minutes,
+so wait for the call to end; slowness is not a failure. Retry a failed call once, unless its reason is
+one a retry cannot change (the CLI is not installed or signed in, is out of quota, or was
+not started). Then go on without that voice:
 
-**`gpt`'s failure signal is simpler: gate on the exit code.** A failed `ask`
-call exits non-zero and prints exactly three lines to stdout: `# Ask Failed`, a
-blank line, and one reason line. The reason is the line after the marker — it
-names the backend's own cause when there is one, so carry it into the report.
-Whatever it prints, never relay a failed run as `gpt`'s position. A `gpt` call
-that hangs past 20 minutes with no result counts as a failure too, the same rule
-as gemini (mere slowness does not). Same fallback as gemini: if `gpt` fails
-twice, proceed with a two-voice debate (opus + gemini) and say so explicitly in
-the final report (see the failed-voice note under Synthesis below).
+- only one of second and third answers → a **two-voice debate**, said explicitly in the
+  final report with why the other is missing (its reason, or that no third agent is set);
+- neither answers → there is no debate: stop, and give the user the reasons in place of
+  the report.
 
 ## Permissions (do not widen)
 
 Prefer injecting context as text over letting a voice go read files on its own —
 YOU read any needed files (you already have read permission) and inject them
-into the prompt. Do not pass `--add-dir`, `--dangerously-skip-permissions`, or
-any write/shell flag to `agy`. `gpt` runs under `ask`, which is read-only —
-the model may read files and run read-only commands under Codex's own
-read-only sandbox, but it cannot write (`ask` itself writes only its answer
-file and log, under the plugin state dir). `agy` keeps each call's whole
-conversation, prompt and answer, as conversations, transcripts, summaries and
+into the prompt. `ask` holds every agent read-only: codex and gemini may read files and
+run read-only commands, claude may only read and search files (`ask` itself writes only
+its answer file and log, under the plugin state dir). Gemini's CLI keeps each call's
+whole conversation, prompt and answer, as conversations, transcripts, summaries and
 logs under `~/.gemini/antigravity-cli/`; harry does not remove them.
 
 ## Input
@@ -109,7 +99,7 @@ State your conclusion first, then your reasoning, key assumptions, and the
 single strongest counter-argument to your own view. ~300-500 words.
 ```
 
-Collect the three answers as `R1.opus`, `R1.gpt`, `R1.gemini`.
+Collect the three answers as `R1.opus`, `R1.second`, `R1.third`.
 
 ## Build the disagreement brief
 
@@ -117,7 +107,7 @@ Compare the three R1 answers. Write a short `BRIEF` listing each contested
 point and where the three diverge:
 ```
 CONTESTED POINTS:
-1. <point> — opus: <stance> | gpt: <stance> | gemini: <stance>
+1. <point> — opus: <stance> | <second>: <stance> | <third>: <stance>
 2. ...
 (Points all three already agree on: list briefly so they aren't re-litigated.)
 ```
@@ -139,8 +129,8 @@ YOUR ROUND-1 POSITION:
 
 OTHER POSITIONS:
 - opus: <R1.opus>
-- gpt: <R1.gpt>
-- gemini: <R1.gemini>   (omit your own line)
+- <second>: <R1.second>
+- <third>: <R1.third>   (omit your own line)
 
 CONTESTED POINTS:
 <BRIEF>
@@ -150,29 +140,27 @@ with a sharper argument, OR update it and say why. End with your final position.
 ~300-500 words.
 ```
 
-Collect `R2.opus`, `R2.gpt`, `R2.gemini`.
+Collect `R2.opus`, `R2.second`, `R2.third`.
 
 ## Synthesis — your final report to the user
 
-Read the three R2 answers and produce exactly these sections. If a voice
-dropped out and you proceeded with two (per the gemini/gpt failure policies
-above), read every section below — including the `三方最終立場` heading itself
-— as covering only the voices that actually responded; replace the dropped
-voice's `三方最終立場` bullet with a short note that it did not respond — and its
-reason, when the failure carried one — and
-repeat that note in `CC 綜合建議` so the reader knows the verdict rests on two
+Read the three R2 answers and produce exactly these sections. If a
+voice is missing and you proceeded with two (**A voice that fails** above), read every section below — including the `三方最終立場` heading itself
+— as covering only the voices that actually responded; replace the missing
+voice's `三方最終立場` bullet with a short note that it did not respond and why (or that
+no third agent is set), and repeat that note in `CC 綜合建議` so the reader knows the verdict rests on two
 voices, not three:
 ```
 ## 共識
 <points all three converged on>
 
 ## 殘留分歧
-- <point>: opus … / gpt … / gemini …
+- <point>: opus … / <second> … / <third> …
 
 ## 三方最終立場
 - **opus**: <one paragraph>
-- **gpt**: <one paragraph>
-- **gemini**: <one paragraph>
+- **<second>**: <one paragraph>
+- **<third>**: <one paragraph>
 
 ## CC 綜合建議
 <your neutral synthesis and recommendation, calling out which argument is
@@ -180,6 +168,6 @@ strongest on each contested point and why>
 ```
 
 Write no transcript to disk: the prompt files are the only files you write, each
-removed once its call is settled (`ask` and `agy` keep their own records, as
-**Permissions** says). Only print this report. Quote each voice's
+removed once its call is settled (`ask` and Gemini's CLI keep their own records,
+as **Permissions** says). Only print this report. Quote each voice's
 actual output faithfully — do not invent positions a model did not take (HARRY.md **Talk**).

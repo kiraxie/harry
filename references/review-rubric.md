@@ -3,8 +3,8 @@
 The rubric the `analyst` reviewer applies at executing's review (`skills/executing/SKILL.md` **Review**,
 and its scoped re-review in `skills/executing/SKILL.md` **One fix wave**). The review standard is the files listed
 below, and every review lane gets each of them in full: `dist/companion.cjs review` embeds
-them verbatim into the prompt it sends codex (`src/lib/review-modes.ts`), so the
-analyst and Codex lanes judge by the same standard even though they run in isolated
+them verbatim into the prompt it sends the second reviewer (`src/lib/review-modes.ts`), so the
+analyst and second reviewer lanes judge by the same standard even though they run in isolated
 sessions. What each lane is handed besides these files
 is listed once, in `skills/executing/SKILL.md` **Review**, and for a re-review in
 `skills/executing/SKILL.md` **One fix wave**. The reviewer reviews **read-only** — no working-tree, index, or HEAD
@@ -186,8 +186,8 @@ keeps only what must be known before acting (HARRY.md **Code**, HARRY.md **Root 
   long-term structural fix, the cleanest fit HARRY.md **Talk** asks for; a short-term one
   only when that is not simple; a workaround (treats the symptom of a cause that can be fixed)
   never.
-- **Automated findings are suggestions.** External or automated review findings (the Codex
-  review lane, `/audit`, CodeRabbit) are verified against *this* codebase, not obeyed —
+- **Automated findings are suggestions.** External or automated review findings (the second
+  reviewer lane, `/audit`, CodeRabbit) are verified against *this* codebase, not obeyed —
   graded by source (the user is trusted and always in control; automated review is not), and dismissing one needs
   a stated reason.
 

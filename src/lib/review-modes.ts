@@ -1,10 +1,10 @@
 /**
- * Every mode runs `codex exec` with its read-only sandbox (`runCodexExec` in
- * `src/lib/run-codex.ts` builds it) — not `codex exec review`, which answers in
- * its own review-comment format and ignores the form a mode asks for.
+ * Every agent gets the prompt built here, so each mode's standard and report form
+ * hold whoever answers. Not `codex exec review`, which answers in its own
+ * review-comment format and ignores the form a mode asks for.
  *
- * `codex exec` takes no review target, so the prompt itself names it: which git
- * command shows the change, and that everything outside it is context only.
+ * No CLI takes a review target, so the prompt itself names it: which git command
+ * shows the change, and that everything outside it is context only.
  */
 
 import { readFileSync } from "node:fs";
@@ -189,6 +189,15 @@ export function takesHanded(standard: ReviewStandard): standard is HandedStandar
   return "heading" in MODES[standard];
 }
 
+const CHANGE_NOTE =
+  "You cannot run commands in this review. Below is everything the git commands above print; read any other file with your tools, and list a check that needs a command as one you did not run.";
+
+function changeSection(change: string): string {
+  const longest = Math.max(0, ...[...change.matchAll(/`+/g)].map(([run]) => run.length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `# The change\n\n${CHANGE_NOTE}\n\n${fence}diff\n${change.trimEnd()}\n${fence}`;
+}
+
 const SPEC_HEADING = "Acceptance criteria handed to this review";
 
 const SPEC_NOTE =
@@ -198,6 +207,8 @@ export type ReviewPromptInput = {
   target: ReviewTarget;
   context?: string;
   focusText?: string;
+  /** The change itself, for an agent that cannot run the git commands. */
+  change?: string;
 } & (
   | { standard: "review"; spec?: string }
   | { standard: "architecture" }
@@ -206,7 +217,9 @@ export type ReviewPromptInput = {
 
 export function buildReviewPrompt(input: ReviewPromptInput): string {
   const mode = MODES[input.standard];
-  const sections = [mode.target(input.target), ...mode.files.map(embed)];
+  const sections = [mode.target(input.target)];
+  if (input.change !== undefined) sections.push(changeSection(input.change));
+  sections.push(...mode.files.map(embed));
   if ("handed" in input && "heading" in mode) {
     if (mode.modeSection) sections.push(mode.modeSection);
     const handed = input.handed.trim();

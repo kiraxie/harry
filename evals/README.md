@@ -680,7 +680,7 @@ here is written only when the user names the behavior as load-bearing.
 - executing numbers the merged list; the re-review gives one verdict per handed number, ADDRESSED only when the cause is gone, judged at fix-check's three levels; attempted is not addressed
 - new issues number on from the handed list's last number; two lanes' new issues merge into one numbering
 - the re-review's Assessment carries Quality and Verdict, no per-AC spec; the both-verdicts rule names the re-review as its one exception
-- the Codex lane's re-review gets the open list through `--rereview`, never `--context`; the facts file carries no AC, which go through `--spec` with their probe lines; every hand-off names the unit's tier
+- the second reviewer lane's re-review gets the open list through `--rereview`, never `--context`; the facts file carries no AC, which go through `--spec` with their probe lines; every hand-off names the unit's tier
 - the re-review is handed the fix check's verdicts and the merged list's last number
 - a numbered file's `<k>` is one more than the files of that kind already there, stated once in executing; finishing numbers its files by that rule
 
@@ -706,7 +706,7 @@ here is written only when the user names the behavior as load-bearing.
 
 **Who writes**
 - the session writes everything and dispatches only analyst, referee and scout, naming no model; lanes dispatched at once, one fix wave, exactly one scoped re-review, no second wave, except on the route the user chose for a returned cause
-- a failed Codex lane is recorded verbatim and the review goes on with one lane; the findings list is a file Progress names; a resume reads Progress, git log and the named files; a missing findings file re-runs the review
+- a failed second reviewer lane is recorded verbatim and the review goes on with one lane; the findings list is a file Progress names; a resume reads Progress, git log and the named files; a missing findings file re-runs the review
 - /audit dispatches only analyst and runs its deterministic step as the session's script; the hunter prompt returns an unfinished thread as a lead; debate's opus voice is analyst
 - the resident laws keep each rule under its heading, and every rule that left the core has one home in the skill or reference that uses it
 

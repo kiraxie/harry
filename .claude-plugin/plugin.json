@@ -8,5 +8,42 @@
   },
   "homepage": "https://github.com/kiraxie/harry",
   "repository": "https://github.com/kiraxie/harry",
-  "license": "MIT"
+  "license": "MIT",
+  "userConfig": {
+    "second_agent": {
+      "type": "string",
+      "title": "Second agent",
+      "description": "Runs /harry:review, /harry:ask and /harry:rethink, and is a voice in /harry:debate. gemini runs on macOS only.",
+      "options": [
+        "codex",
+        "gemini",
+        "claude"
+      ],
+      "default": "codex"
+    },
+    "second_model": {
+      "type": "string",
+      "title": "Second agent's model",
+      "description": "Empty: the CLI's own setting for codex and gemini, sonnet for claude.",
+      "default": ""
+    },
+    "third_agent": {
+      "type": "string",
+      "title": "Third agent",
+      "description": "Takes over when the second agent is missing, fails or runs out of quota, and is the other voice in /harry:debate.",
+      "options": [
+        "codex",
+        "gemini",
+        "claude",
+        "none"
+      ],
+      "default": "gemini"
+    },
+    "third_model": {
+      "type": "string",
+      "title": "Third agent's model",
+      "description": "Empty: the CLI's own setting for codex and gemini, sonnet for claude.",
+      "default": ""
+    }
+  }
 }

@@ -1,5 +1,5 @@
 /**
- * `companion review` is a thin wrapper over the Codex CLI's `codex exec`.
+ * `companion review` with codex as the agent: a thin wrapper over `codex exec`.
  *
  * These run the real CLI (`node src/companion.ts review …`) in temp git repos
  * with `tests/fake-codex-cli.mjs` installed as `codex` first on PATH, and pin
@@ -29,7 +29,7 @@ import test from "node:test";
 
 import { REVIEW_WRITTEN, reserveReviewFiles } from "../src/commands/review.ts";
 import { buildReviewPrompt, type ReviewPromptInput } from "../src/lib/review-modes.ts";
-import { NO_ERROR_LINE } from "../src/lib/run-codex.ts";
+import { NO_ERROR_LINE } from "../src/lib/run-agent.ts";
 import { type Block, cites, readProse } from "./citations.ts";
 import { LINE_END_RE } from "./lines.ts";
 import { inDir, READER_CORPUS } from "./prose-dirs.ts";
@@ -124,7 +124,8 @@ function runReview(
     bin === null || opts.systemPath
       ? ["/usr/bin", "/bin"].join(path.delimiter)
       : (process.env.PATH ?? "");
-  const argv = [opts.cli ?? CLI, "review", ...args];
+  // No fallback: these tests are about one agent, and the PATH may hold a real `agy`.
+  const argv = [opts.cli ?? CLI, "review", "--third", "none", ...args];
   const [command, commandArgs] = opts.permissiveUmask
     ? ["/bin/sh", ["-c", UMASK_022_EXEC, process.execPath, ...argv]]
     : [process.execPath, argv];
@@ -154,7 +155,7 @@ function recordedPrompt(run: Run): string {
 
 function outputPathOf(run: Run): string {
   const argv = recordedArgv(run);
-  return argv[argv.indexOf("-o") + 1];
+  return argv[argv.indexOf("-o") + 1].replace(/\.partial$/, "");
 }
 
 /** The log that sits next to a review file: same stem, `.log`. */
@@ -254,7 +255,8 @@ test("A2: without --reasoning the argv carries no effort override and never -m",
   const run = runReview(repo, []);
   assert.equal(run.status, 0, run.stderr);
   const argv = recordedArgv(run);
-  assert.deepEqual(argv, ["exec", "--ephemeral", "-s", "read-only", "-o", outputPathOf(run), "-"]);
+  const partial = `${outputPathOf(run)}.partial`;
+  assert.deepEqual(argv, ["exec", "--ephemeral", "-s", "read-only", "-o", partial, "-"]);
   assert.ok(!argv.includes("-m"));
 });
 
@@ -269,7 +271,7 @@ test("A2: --reasoning adds exactly one TOML-quoted effort override before the st
     "-s",
     "read-only",
     "-o",
-    outputPathOf(run),
+    `${outputPathOf(run)}.partial`,
     "-c",
     'model_reasoning_effort="high"',
     "-",
@@ -477,7 +479,7 @@ test("A3: --architecture embeds architecture-review.md as the review standard, n
     "-s",
     "read-only",
     "-o",
-    outputPathOf(run),
+    `${outputPathOf(run)}.partial`,
     "-",
   ]);
 });
@@ -593,7 +595,7 @@ test("AC-1: the re-review mode section names the no-record marker executing's fi
   const writer = section(
     readFileSync(path.join(REPO_ROOT, executingRel), "utf8"),
     executingRel,
-    "The Codex lane's re-review writes",
+    "The second reviewer lane's re-review writes",
     "**There is no second wave.**",
   );
   const markers = [
@@ -677,7 +679,7 @@ test("AC-2: --fix-check embeds fix-check.md in full, then the handed fixes, Back
     "-s",
     "read-only",
     "-o",
-    outputPathOf(run),
+    `${outputPathOf(run)}.partial`,
     "-",
   ]);
 });
@@ -940,7 +942,7 @@ test("AC-8: --rereview runs codex exec read-only, not codex exec review, and nam
     "-s",
     "read-only",
     "-o",
-    outputPathOf(run),
+    `${outputPathOf(run)}.partial`,
     "-",
   ]);
   assert.ok(run.stderr.includes(`${REVIEW_WRITTEN} ${outputPathOf(run)}`), run.stderr);
@@ -963,7 +965,7 @@ test("AC-8: --rereview with --reasoning adds one effort override before the stdi
     "-s",
     "read-only",
     "-o",
-    outputPathOf(run),
+    `${outputPathOf(run)}.partial`,
     "-c",
     'model_reasoning_effort="high"',
     "-",
@@ -1082,27 +1084,46 @@ test("F8: the review file is owner-only (0600) after a successful run", () => {
   assert.equal(modeOf(outputPathOf(run)).toString(8), "600");
 });
 
-test("F8: a failed run's review file, when codex wrote one, is owner-only (0600) too", () => {
+/** The log of a failed run that wrote an answer: the only file left, holding that answer. */
+function assertOnlyLogLeft(run: Run, text: string): void {
+  const files = readdirSync(run.dataDir, { recursive: true })
+    .map(String)
+    .filter((f) => path.basename(f).startsWith("codex-review-"));
+  assert.equal(files.length, 1, files.join());
+  assert.match(files[0], /\.log$/);
+  const log = path.join(run.dataDir, files[0]);
+  assert.equal(readFileSync(log, "utf8"), text);
+  assert.equal(modeOf(log).toString(8), "600");
+}
+
+test("AC-12: a failed run leaves no review file, and what codex wrote is in its owner-only log", () => {
   const repo = makeRepo();
   writeFileSync(path.join(repo, "a.txt"), "v2\n");
-  const cases: Record<string, string>[] = [
-    { FAKE_CODEX_CLI_EXIT: "1", FAKE_CODEX_CLI_OUTPUT: "always" },
-    { FAKE_CODEX_CLI_OUTPUT: "empty" },
+  const cases: [Record<string, string>, string][] = [
+    [
+      {
+        FAKE_CODEX_CLI_EXIT: "1",
+        FAKE_CODEX_CLI_OUTPUT: "always",
+        FAKE_CODEX_CLI_REVIEW: "half a review\n",
+        FAKE_CODEX_CLI_STDERR: "transcript\n",
+      },
+      "half a review\ntranscript\n",
+    ],
+    [{ FAKE_CODEX_CLI_OUTPUT: "empty" }, ""],
   ];
-  for (const fake of cases) {
+  for (const [fake, text] of cases) {
     const run = runReview(repo, [], { fake, permissiveUmask: true });
     assert.notEqual(run.status, 0, run.stderr);
-    assert.ok(existsSync(outputPathOf(run)), `${JSON.stringify(fake)}: no review file`);
-    assert.equal(modeOf(outputPathOf(run)).toString(8), "600", JSON.stringify(fake));
+    assertOnlyLogLeft(run, text);
   }
 });
 
-test("F8: a spawn error's review file, when codex wrote one, is owner-only (0600) too", () => {
+test("AC-12: a spawn error after codex wrote its review leaves only the log, and prints none of it", () => {
   const repo = makeRepo();
   writeFileSync(path.join(repo, "a.txt"), "v2\n");
   // Writes its -o file, then exits 0 without reading its prompt: EPIPE.
   const bin = makeShimBin(
-    'while [ $# -gt 0 ]; do [ "$1" = -o ] && echo partial > "$2"; shift; done\nexit 0',
+    `while [ $# -gt 0 ]; do [ "$1" = -o ] && echo "ERROR: ${PLANTED_SECRET}" > "$2"; shift; done\nexit 0`,
   );
   const run = runReview(repo, ["--context", `@${hugeContextFile()}`], {
     bin,
@@ -1110,11 +1131,8 @@ test("F8: a spawn error's review file, when codex wrote one, is owner-only (0600
   });
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /EPIPE/);
-  const review = readdirSync(run.dataDir, { recursive: true })
-    .map(String)
-    .filter((f) => f.endsWith(".md"));
-  assert.equal(review.length, 1, run.stderr);
-  assert.equal(modeOf(path.join(run.dataDir, review[0])).toString(8), "600");
+  assert.ok(!run.stderr.includes(PLANTED_SECRET), run.stderr);
+  assertOnlyLogLeft(run, `ERROR: ${PLANTED_SECRET}\n`);
 });
 
 test("F7: each run writes its own file, so a second run never clobbers the first", () => {
@@ -1133,15 +1151,15 @@ test("F7: each run writes its own file, so a second run never clobbers the first
 test("F7: the file name is a local timestamp, suffixed -2, -3 rather than overwriting", () => {
   const dir = tempDir("harry-rcli-names-");
   const now = new Date(2026, 8, 17, 9, 5, 7);
-  const a = reserveReviewFiles(dir, now);
+  const a = reserveReviewFiles(dir, "codex", now);
   assert.equal(a.reviewPath, path.join(dir, "codex-review-20260917-090507.md"));
   assert.equal(a.logPath, path.join(dir, "codex-review-20260917-090507.log"));
   assert.ok(existsSync(a.logPath), "the log is created to reserve the stem");
-  const b = reserveReviewFiles(dir, now);
+  const b = reserveReviewFiles(dir, "codex", now);
   assert.equal(b.reviewPath, path.join(dir, "codex-review-20260917-090507-2.md"));
   // A review file alone (no log) also holds its stem.
   writeFileSync(path.join(dir, "codex-review-20260917-090507-3.md"), "old\n");
-  const c = reserveReviewFiles(dir, now);
+  const c = reserveReviewFiles(dir, "codex", now);
   assert.equal(c.reviewPath, path.join(dir, "codex-review-20260917-090507-4.md"));
   assert.equal(readFileSync(path.join(dir, "codex-review-20260917-090507-3.md"), "utf8"), "old\n");
 });
@@ -1461,33 +1479,8 @@ test("AC-5: the review door lists --rereview and --fix-check in its synopsis", (
   }
 });
 
-test("AC-15: the review door and README say review runs as codex exec, and why", () => {
-  const because =
-    "Not `codex exec review`: it answers in its own review-comment format and ignores the form the prompt asks for";
-  for (const [rel, part] of [
-    ...REVIEW_DOORS.map((door) => [door, "## What this does"]),
-    ["README.md", "## Codex"],
-  ]) {
-    const raw = readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    const own = headingSection(raw, rel, part).replace(/\s+/g, " ");
-    assert.ok(
-      own.includes("spawns `codex exec") && !own.includes("spawns `codex exec review`"),
-      `${rel} (${part}) must say review runs codex exec`,
-    );
-    assert.ok(own.includes(because), `${rel} (${part}) must say why`);
-  }
-  for (const door of REVIEW_DOORS) {
-    const raw = readFileSync(path.join(REPO_ROOT, door), "utf8");
-    assert.ok(
-      !headingSection(raw, door, "## `--rereview`").includes("codex exec"),
-      `${door}'s --rereview section still singles out the re-review's spawn`,
-    );
-  }
-});
-
-test("AC-11: only the review door and README name review's codex subcommand", () => {
-  const owners = new Set(["commands/review.md", "README.md"]);
-  const hits = READER_CORPUS.filter((rel) => !owners.has(rel)).flatMap((rel) => {
+test("AC-11: no shipped prose names a codex subcommand for review", () => {
+  const hits = READER_CORPUS.flatMap((rel) => {
     const raw = readFileSync(path.join(REPO_ROOT, rel), "utf8");
     return readProse(rel, raw).flatMap((block) =>
       [...block.text.matchAll(/codex\s+exec\s+review/g)]

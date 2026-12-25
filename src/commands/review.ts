@@ -1,11 +1,14 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { AGENT_TIME_LIMIT_MS, fallbackOrder, runInOrder, type Slots } from "../lib/agent-slots.ts";
+import { AGENTS, type AgentName, type ReasoningEffort } from "../lib/agents.ts";
 import { resolveTextFlag } from "../lib/context.ts";
 import {
   countBranchChanges,
   getBranchOrShortSha,
   getRepoRoot,
   getStoreDir,
+  readChange,
   resolveReviewTarget,
   unitTmpDir,
 } from "../lib/git.ts";
@@ -16,11 +19,12 @@ import {
   type ReviewStandard,
   takesHanded,
 } from "../lib/review-modes.ts";
-import { CODEX_EXEC, type ReasoningEffort, runCodexExec } from "../lib/run-codex.ts";
+import { runAgent } from "../lib/run-agent.ts";
 import { reserveRunFiles } from "../lib/run-files.ts";
 import { ensureDir, resolveStateDir } from "../lib/state.ts";
 
 export interface ReviewOptions {
+  slots: Slots;
   base?: string;
   reasoning?: ReasoningEffort;
   context?: string;
@@ -95,13 +99,14 @@ function resolveOutputDir(repoRoot: string): string {
 
 export function reserveReviewFiles(
   dir: string,
+  agent: AgentName,
   now: Date = new Date(),
 ): { reviewPath: string; logPath: string } {
-  const { outputPath, logPath } = reserveRunFiles(dir, "codex-review", now);
+  const { outputPath, logPath } = reserveRunFiles(dir, `${agent}-review`, now);
   return { reviewPath: outputPath, logPath };
 }
 
-export async function runReview(cwd: string, options: ReviewOptions = {}): Promise<void> {
+export async function runReview(cwd: string, options: ReviewOptions): Promise<void> {
   const selected = resolveStandard(cwd, options);
   const mode = MODES[selected.standard];
   const target = resolveReviewTarget(cwd, { base: options.base });
@@ -115,30 +120,44 @@ export async function runReview(cwd: string, options: ReviewOptions = {}): Promi
     return;
   }
 
-  const prompt = buildReviewPrompt({
+  const input = {
     ...selected,
     target,
     // Strict: a reviewer silently missing its facts would review a different question.
     context: resolveTextFlag(cwd, "--context", options.context),
     focusText: options.focusText,
-  });
+  };
+  const prompt = buildReviewPrompt(input);
   if (empty && mode.onEmpty === "fail") {
     throw new Error(
       `${mode.flag} has no changes to judge under ${target.label}: commit them first, or check --base.`,
     );
   }
 
-  const { reviewPath: outputPath, logPath } = reserveReviewFiles(resolveOutputDir(repoRoot));
-
-  process.stderr.write(`Reviewing ${target.label} with ${CODEX_EXEC}…\n`);
-  const review = await runCodexExec({
-    reasoning: options.reasoning,
-    cwd: repoRoot,
-    input: prompt,
-    outputPath,
-    logPath,
-    outputNoun: "review",
+  const dir = resolveOutputDir(repoRoot);
+  const store = getStoreDir(repoRoot);
+  let written = "";
+  const review = await runInOrder(fallbackOrder(options.slots), async ({ agent, model }) => {
+    const agentPrompt = AGENTS[agent].runsCommands
+      ? prompt
+      : buildReviewPrompt({ ...input, change: readChange(repoRoot, target) });
+    const { reviewPath, logPath } = reserveReviewFiles(dir, agent);
+    process.stderr.write(`Reviewing ${target.label} with ${AGENTS[agent].runs}…\n`);
+    const answer = await runAgent({
+      agent,
+      model,
+      reasoning: options.reasoning,
+      cwd: repoRoot,
+      prompt: agentPrompt,
+      readDirs: existsSync(store) ? [store] : [],
+      outputPath: reviewPath,
+      logPath,
+      outputNoun: "review",
+      timeoutMs: AGENT_TIME_LIMIT_MS,
+    });
+    written = `${REVIEW_WRITTEN} ${reviewPath}\nLog: ${logPath}\n`;
+    return answer;
   });
   process.stdout.write(review);
-  process.stderr.write(`${REVIEW_WRITTEN} ${outputPath}\nLog: ${logPath}\n`);
+  process.stderr.write(written);
 }

@@ -13,12 +13,12 @@ const LOOKUP = /\b(?:lastIndexOf|indexOf)\(|\.search\(/;
 const ALLOWED: { file: string; line: string; why: string }[] = [
   {
     file: "ask.test.ts",
-    line: 'return argv[argv.indexOf("-o") + 1];',
+    line: 'return argv[argv.indexOf("-o") + 1].replace(/\\.partial$/, "");',
     why: "argv lookup",
   },
   {
     file: "review-cli.test.ts",
-    line: 'return argv[argv.indexOf("-o") + 1];',
+    line: 'return argv[argv.indexOf("-o") + 1].replace(/\\.partial$/, "");',
     why: "argv lookup",
   },
   {

@@ -15,16 +15,15 @@ Every non-trivial task is classified; the tier decides how much process applies 
 |------|---------|-----------|
 | **Trivial** | mechanical, no branching, no behavior change, one-glance revert — any file count | just do it + verify |
 | **Standard** | the default: real logic or a behavior change that checks catch and a revert undoes, including an on-demand skill or reference edit that changes what a model is asked | compressed or full brainstorm, acceptance criteria, one test, the session builds + one independent review |
-| **Major** | a red line, a failure hard to see or undo, or an edit to always-loaded agent instructions that changes what a model is asked | full brainstorm (scaled on promotion) → item `## Why / What` + numbered acceptance criteria → the session builds test-first → two review lanes (analyst + Codex) → finish |
+| **Major** | a red line, a failure hard to see or undo, or an edit to always-loaded agent instructions that changes what a model is asked | full brainstorm (scaled on promotion) → item `## Why / What` + numbered acceptance criteria → the session builds test-first → two review lanes (analyst + second reviewer) → finish |
 
 Any red line (security/auth/money/delete/migration/external contract/cross-boundary contract) forces **Major** however small the diff.
 
 ## Prerequisites
 
 - Node.js **>= 26**
-- [Claude Code](https://claude.com/claude-code)
-- For the agent commands (`review`, `ask`, `debate`, `rethink`): the `codex` CLI on `PATH`, logged in (`codex login`).
-- For `debate`'s Gemini voice: the `agy` (Antigravity) CLI on `PATH`.
+- [Claude Code](https://claude.com/claude-code) **>= 2.1.271** (the plugin settings need it)
+- For the agent commands (`review`, `ask`, `debate`, `rethink`): the CLIs of the agents you pick, on `PATH` and signed in; see **Second and third agents** below. By default those are `codex` and `agy` (Antigravity, for Gemini).
 - Optional, for metrics: Python **>= 3.11** (crapper, dryer and mutator; see **Metrics** below).
 
 ## Install
@@ -68,15 +67,14 @@ Contributors, after changing `src/` or the `scripts/lib` modules it imports:
 
 ## Commands
 
-`review`, `ask`, `debate`, and `rethink` run through Codex, on your Codex/ChatGPT subscription —
-token-quota consumption, not a per-call premium-request count. The rest are
-Claude-native or local scripts.
+`review`, `ask`, `debate`, and `rethink` run through the agents you pick (**Second and third
+agents** below), on your own subscription for each. The rest are Claude-native or local scripts.
 
 | Command | What it does |
 |---------|--------------|
-| `/harry:review [--base <ref>] [--architecture] [--reasoning <effort>] [--context <text\|@file\|@->]` | Read-only code review via `codex exec` — working tree, a branch against its default, or a diff against `--base`; `--architecture` runs the architecture review by hand, out of session |
-| `/harry:ask "<prompt>" [--reasoning <effort>] [--context <text\|@file\|@->]` | One read-only prompt to Codex via `codex exec` |
-| `/harry:debate "<topic>"` | 3 models (opus / gpt via Codex / gemini-4-argon) deliberate over 2 rounds; Claude synthesizes |
+| `/harry:review [--base <ref>] [--architecture] [--reasoning <effort>] [--context <text\|@file\|@->]` | Read-only code review by the second agent — working tree, a branch against its default, or a diff against `--base`; `--architecture` runs the architecture review by hand, out of session |
+| `/harry:ask "<prompt>" [--reasoning <effort>] [--context <text\|@file\|@->]` | One read-only prompt to the second agent |
+| `/harry:debate "<topic>"` | Opus and your second and third agents deliberate over 2 rounds; Claude synthesizes |
 | `/harry:debt` | Re-judge deferred decisions and open backlog items (`DEBT:` markers + item deferrals + backlog entries) into a triaged ledger |
 | `/harry:audit [--run-tests]` | Whole-repo structural/architecture health-check — 6 rounds, iterative, incl. over-engineering hunting; `--run-tests` adds coverage and mutation testing from the metrics tools |
 | `/harry:grill <topic>` | Adversarial interview that stress-tests a plan, decision, or idea — every decision settled, deferred, or surfaced; closes on a residue manifest |
@@ -151,22 +149,46 @@ error, so write `\s` instead.
 that does not change with each plugin version, but its use as a Codex hook has not been
 verified.
 
-## Codex
+## Second and third agents
 
-`ask` and `review` both spawn the `codex` CLI directly as a separate, ephemeral,
-read-only subprocess — no SDK dependency, no in-process session, only the
-`codex` binary on `PATH`. `ask` runs
-`codex exec --ephemeral -s read-only --skip-git-repo-check -o <file> [-c model_reasoning_effort="<v>"] -`
-with the prompt on stdin; `review` spawns `codex exec -s read-only` too. Not
-`codex exec review`: it answers in its own review-comment format and ignores the form the
-prompt asks for. Read-only means
-the model may read files and run read-only commands under Codex's own
-read-only sandbox, but cannot write; the command itself writes only its output
-file and a transcript log beside it.
+Four settings choose who gives the second opinion. Change them with
+`/plugin configure harry@kiraxie`, then restart Claude Code.
 
-Neither passes a model — `~/.codex/config.toml` decides which one runs;
-`--reasoning` overrides effort for that one call. One-time setup: install the
-`codex` CLI, then `codex login`.
+| Setting | Values | Default |
+|---------|--------|---------|
+| `second_agent` | `codex`, `gemini`, `claude` | `codex` |
+| `second_model` | a model name of that CLI | empty |
+| `third_agent` | `codex`, `gemini`, `claude`, `none` | `gemini` |
+| `third_model` | a model name of that CLI | empty |
+
+The second agent runs `review`, `ask` and `rethink`. When it is not installed, fails, is out
+of quota, gives no answer or runs past 30 minutes, the third one takes over, and the result
+says who answered and why the first did not. `debate` is Opus plus both, with no takeover:
+a voice that fails is reported missing.
+
+| Agent | CLI and sign-in | Empty model means | How it is held read-only |
+|-------|-----------------|-------------------|--------------------------|
+| `codex` | `codex`, `codex login` | the model in `~/.codex/config.toml` | Codex's own read-only sandbox |
+| `gemini` | `agy`, run it once and sign in | the model picked in `agy` | macOS's `sandbox-exec`, so it **runs on macOS only** |
+| `claude` | `claude`, `claude auth login` | `sonnet` | file reading and search tools only, no commands |
+
+- Gemini's CLI can write only the system temp dirs and its own data under
+  `~/.gemini/antigravity-cli`. The commands it runs can write only the temp dirs, and have no
+  network: `git push`, `curl` and `gh` fail there. One gap is left: such a command could
+  restart or disable a macOS background job you already have loaded, so do not point Gemini
+  at code you do not trust.
+- Gemini's effort is part of the model name (`gemini-4-neon-high`), so `--reasoning` has no
+  effect on it.
+- Claude runs on your own Claude login and usage limits. It cannot run `git diff`, so a review
+  hands it the diff, and it lists the checks that need a command as not run.
+- Every agent can read the files in the repository, ones holding secrets included.
+
+To check both agents, run the companion's `setup` with the agents you picked, from a clone of
+this repo or the installed plugin's directory:
+
+```bash
+node dist/companion.cjs setup --second gemini --third claude
+```
 
 ## Metrics
 
@@ -196,7 +218,7 @@ whole tracked tree; `--run-tests` adds coverage and mutation testing there.
 These auto-trigger (no slash command); they are the pipeline:
 
 - **brainstorming** — turn an idea into an approved item `## Why / What` (SCQA) via the grilling interview (`references/grilling.md`), closing on a residue manifest and the numbered acceptance criteria approved with it (gate: no code before approval). A Major/contested decision can escalate to `/debate`.
-- **executing** — build against the acceptance criteria, recording progress per AC ID. The session writes the code; the tier sets the tests and the review (one `analyst` lane for Standard, plus a Codex lane for Major). Before a finding's fix is built, the `referee` checks it at the finding's site, in the data flow, and in the system.
+- **executing** — build against the acceptance criteria, recording progress per AC ID. The session writes the code; the tier sets the tests and the review (one `analyst` lane for Standard, plus a second reviewer lane for Major). Before a finding's fix is built, the `referee` checks it at the finding's site, in the data flow, and in the system.
 - **finishing** — verify green, run an architecture review when the change altered an API, DB schema, public interface or module/service boundary, ask merge-vs-PR, then verify the merged result and push it (a local merge pushes its base when a remote exists) before any cleanup, list work the session raised and left open, turn follow-ups into backlog items, archive the item, clean up the branch and any worktrees, end on the confirmed base (CI as evidence when pushed; the merged-result suite when there is no remote), and offer repo-specific lessons for `CLAUDE.local.md`.
 
 ## Layout
@@ -206,7 +228,7 @@ HARRY.md            resident laws (loaded via @)
 skills/             brainstorming · executing · finishing
 commands/           review · ask · debate · debt · sync · audit · grill · rethink · refactor · retro · leftovers · recap · triage · wait-what · next
 references/         on-demand tables + techniques (tier gates, claim→evidence, red-green, ...)
-src/ + dist/        companion CLI — ask/review via the codex CLI, metrics (bundled via build.mjs)
+src/ + dist/        companion CLI — ask/review via the codex, agy and claude CLIs, metrics (bundled via build.mjs)
 scripts/            install.mjs · init.mjs · lib/markers.mjs · lib/stale-entries.mjs · lib/tools.mjs · lib/path-search.mjs · lib/atomic-write.mjs
 .claude-plugin/     Claude Code plugin manifest
 .claude/            repo-local maintainer tooling, not loaded by the plugin: commands (release · upgrade-deps · distill) · references · scripts

@@ -23,13 +23,16 @@ export const BOOLEAN_FLAGS = new Set<string>([
   "plan",
 ]);
 
+const SLOT_FLAGS = ["second", "second-model", "third", "third-model"] as const;
+
 // Allowed flag keys per command. An unrecognized `--flag` errors loudly instead
 // of being silently swallowed — a typo, or a flag `review` no longer takes
 // (`--adversarial`, `--scope`, `--model`, …), must not quietly run a plain
 // review. `help` is accepted everywhere and handled before dispatch.
 export const KNOWN_FLAGS: Record<string, ReadonlySet<string>> = {
-  setup: new Set(["json"]),
+  setup: new Set(["json", ...SLOT_FLAGS]),
   review: new Set([
+    ...SLOT_FLAGS,
     "base",
     "reasoning",
     "context",
@@ -38,7 +41,7 @@ export const KNOWN_FLAGS: Record<string, ReadonlySet<string>> = {
     "rereview",
     "fix-check",
   ]),
-  ask: new Set(["task", "reasoning", "context", "isolated"]),
+  ask: new Set(["task", "reasoning", "context", "isolated", "only", ...SLOT_FLAGS]),
   metrics: new Set([
     "base",
     "out",
@@ -158,6 +161,17 @@ export function flagRequiredString(
   if (typeof v !== "string") throw new Error(`Flag --${key} requires a value.`);
   if (v.trim() === "") throw new Error(`Flag --${key} requires a value; got an empty one.`);
   return v;
+}
+
+/** An empty value means unset: that is how an empty plugin setting arrives. */
+export function flagSetting(
+  flags: Record<string, string | boolean>,
+  key: string,
+): string | undefined {
+  const v = flags[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== "string") throw new Error(`Flag --${key} requires a value.`);
+  return v.trim() || undefined;
 }
 
 /** A `--key <n>` flag holding a positive integer: undefined when absent, an error naming the flag otherwise. */

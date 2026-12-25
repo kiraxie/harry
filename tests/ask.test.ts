@@ -1,5 +1,5 @@
 /**
- * `companion ask` — a thin wrapper over the Codex CLI's `codex exec`, and its
+ * `companion ask` with codex as the agent — a thin wrapper over `codex exec`, and its
  * failure contract.
  *
  * The CLI tests run the real CLI (`node src/companion.ts ask …`) with
@@ -20,8 +20,8 @@ import path from "node:path";
 import test from "node:test";
 
 import { ASK_PREAMBLE } from "../src/commands/ask.ts";
-import { NO_ERROR_LINE } from "../src/lib/run-codex.ts";
-import { pruneRunFiles, reserveRunFiles } from "../src/lib/run-files.ts";
+import { NO_ERROR_LINE } from "../src/lib/run-agent.ts";
+import { partialPathOf, pruneRunFiles, reserveRunFiles } from "../src/lib/run-files.ts";
 import { filesUnder, PROSE_DIRS } from "./prose-dirs.ts";
 
 const CLI = path.resolve(import.meta.dirname, "../src/companion.ts");
@@ -222,7 +222,8 @@ function runAsk(
     bin === null || opts.systemPath
       ? ["/usr/bin", "/bin"].join(path.delimiter)
       : (process.env.PATH ?? "");
-  const argv = [CLI, "ask", ...args];
+  // No fallback: these tests are about one agent, and the PATH may hold a real `agy`.
+  const argv = [CLI, "ask", "--third", "none", ...args];
   const [command, commandArgs] = opts.permissiveUmask
     ? ["/bin/sh", ["-c", UMASK_022_EXEC, process.execPath, ...argv]]
     : [process.execPath, argv];
@@ -256,7 +257,7 @@ function recordedPrompt(run: Run): string {
 
 function answerPathOf(run: Run): string {
   const argv = recordedArgv(run);
-  return argv[argv.indexOf("-o") + 1];
+  return argv[argv.indexOf("-o") + 1].replace(/\.partial$/, "");
 }
 
 function logPathOf(run: Run): string {
@@ -353,7 +354,7 @@ test("ask spawns codex exec read-only and ephemeral, prompt on stdin, no effort 
     "read-only",
     "--skip-git-repo-check",
     "-o",
-    answerPathOf(run),
+    `${answerPathOf(run)}.partial`,
     "-",
   ]);
   assert.ok(!argv.includes("-m"));
@@ -370,7 +371,7 @@ test("ask --reasoning adds exactly one TOML-quoted effort override before the st
     "read-only",
     "--skip-git-repo-check",
     "-o",
-    answerPathOf(run),
+    `${answerPathOf(run)}.partial`,
     "-c",
     'model_reasoning_effort="xhigh"',
     "-",
@@ -546,6 +547,15 @@ test("ask prunes its own run files older than 7 days before writing, and nothing
   assert.ok(left.has(path.basename(logPathOf(second))), "this run's log must survive");
 });
 
+test("an old unfinished answer is pruned with the finished ones", () => {
+  const dir = makeTempDir("harry-ask-prune-");
+  const partial = partialPathOf(reserveRunFiles(dir, "ask", new Date(2020, 0, 1)).outputPath);
+  fs.writeFileSync(partial, "half\n");
+  age(partial, 30 * DAY_MS);
+  pruneRunFiles(dir, "ask", 7 * DAY_MS);
+  assert.ok(!fs.existsSync(partial));
+});
+
 test("pruneRunFiles never throws: a missing dir or an entry it cannot remove is skipped", () => {
   const missing = path.join(makeTempDir("harry-ask-prune-"), "nope");
   assert.doesNotThrow(() => pruneRunFiles(missing, "ask", 7 * DAY_MS));
@@ -618,16 +628,24 @@ test("ask's answer file is owner-only (0600) after a successful run", () => {
   assert.equal(modeOf(answerPathOf(run)), "600");
 });
 
-test("a failed ask's answer file, when codex wrote one, is owner-only (0600) too", () => {
-  const cases: Record<string, string>[] = [
-    { FAKE_CODEX_CLI_EXIT: "1", FAKE_CODEX_CLI_OUTPUT: "always" },
-    { FAKE_CODEX_CLI_OUTPUT: "empty" },
+test("AC-12: a failed ask leaves no answer file, and what codex wrote is in its owner-only log", () => {
+  const cases: [Record<string, string>, string][] = [
+    [
+      {
+        FAKE_CODEX_CLI_EXIT: "1",
+        FAKE_CODEX_CLI_OUTPUT: "always",
+        FAKE_CODEX_CLI_REVIEW: "half an answer\n",
+      },
+      "half an answer\n",
+    ],
+    [{ FAKE_CODEX_CLI_OUTPUT: "empty" }, ""],
   ];
-  for (const fake of cases) {
+  for (const [fake, text] of cases) {
     const run = runAsk(["hello"], { fake, permissiveUmask: true });
     assert.notEqual(run.status, 0, run.stderr);
-    assert.ok(fs.existsSync(answerPathOf(run)), `${JSON.stringify(fake)}: no answer file`);
-    assert.equal(modeOf(answerPathOf(run)), "600", JSON.stringify(fake));
+    assert.deepEqual(fs.readdirSync(path.dirname(logPathOf(run))), [path.basename(logPathOf(run))]);
+    assert.equal(fs.readFileSync(logPathOf(run), "utf8"), text);
+    assert.equal(modeOf(logPathOf(run)), "600");
   }
 });
 

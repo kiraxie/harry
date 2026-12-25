@@ -16,6 +16,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -23,7 +24,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { resolveOnPath } from "../src/lib/path-search.ts";
-import { capLogLine, codexMissing, NO_ERROR_LINE, spawnCodexSync } from "../src/lib/run-codex.ts";
+import { type AgentQuery, capLogLine, cliMissing, queryAgent } from "../src/lib/run-agent.ts";
 
 /**
  * A fresh dir holding a `codex` shell script with `mode` that, when run, drops
@@ -54,13 +55,14 @@ test("resolveOnPath skips a non-executable codex for a later executable one", ()
   assert.equal(resolveOnPath("codex", env), path.join(second, "codex"));
 });
 
-test("typecheck holds spawnCodexSync to setup's queries, so codex exec has runCodexExec as its only door", () => {
-  type Query = Parameters<typeof spawnCodexSync>[0];
-  // @ts-expect-error exec is runCodexExec's alone
-  const exec: Query = ["exec", "--ephemeral"];
+test("typecheck holds queryAgent to setup's queries, so an agent run has runAgent as its only door", () => {
+  // @ts-expect-error exec is runAgent's alone
+  const exec: AgentQuery = ["codex", "exec", "--ephemeral"];
+  // @ts-expect-error a prompt is no query
+  const prompt: AgentQuery = ["claude", "-p"];
   // @ts-expect-error a free-form argv is not a query
-  const freeForm: Query = ["--version"] as string[];
-  void [exec, freeForm];
+  const freeForm: AgentQuery = ["codex", "--version"] as string[];
+  void [exec, prompt, freeForm];
 });
 
 // An empty PATH entry (`:x`, `x:`, `a::b`) or a relative one (`.`, `bin`) means
@@ -71,12 +73,16 @@ for (const [label, entry] of [
   ["a relative `.`", "."],
   ["a relative `./`", "./"],
 ] as const) {
-  test(`spawnCodexSync never runs a cwd \`codex\` reached through ${label} PATH entry`, () => {
+  test(`queryAgent never runs a cwd \`codex\` reached through ${label} PATH entry`, () => {
     const markers = tempDir("harry-rc-markers-");
     const trap = codexDir("harry-rc-trap-", markers);
     const empty = tempDir("harry-rc-empty-");
     for (const PATH of [`${entry}:${empty}`, `${empty}:${entry}`, `${empty}:${entry}:${empty}`]) {
-      const res = spawnCodexSync(["--version"], { cwd: trap, env: { PATH }, encoding: "utf8" });
+      const res = queryAgent(["codex", "--version"], {
+        cwd: trap,
+        env: { PATH },
+        encoding: "utf8",
+      });
       assert.deepEqual(
         readdirSync(markers),
         [],
@@ -86,15 +92,15 @@ for (const [label, entry] of [
       const error = res.error as NodeJS.ErrnoException;
       assert.equal(error?.code, "ENOENT");
       assert.equal(error.path, "codex");
-      assert.equal(codexMissing(res), true);
+      assert.equal(cliMissing(res), true);
     }
   });
 }
 
-test("codexMissing: only ENOENT — a non-zero exit is a real failure, not a missing CLI", () => {
+test("cliMissing: only ENOENT — a non-zero exit is a real failure, not a missing CLI", () => {
   const enoent = { error: Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }) };
-  assert.equal(codexMissing({ ...enoent, status: null }), true);
-  assert.equal(codexMissing({ status: 1 }), false);
+  assert.equal(cliMissing({ ...enoent, status: null }), true);
+  assert.equal(cliMissing({ status: 1 }), false);
 });
 
 const TRUNCATED = "…[truncated]";
@@ -138,9 +144,9 @@ function tempDir(prefix: string): string {
 }
 
 /**
- * Run `runCodexExec` in a child node process against the fake codex CLI (or a
+ * Run `runAgent` in a child node process against the fake codex CLI (or a
  * `codex` shell script `shim`), and report what it threw. A child, not this
- * process: runCodexExec writes its failure report to the real stderr.
+ * process: runAgent writes its failure report to the real stderr.
  */
 function runExec(
   outputPath: string,
@@ -158,7 +164,6 @@ function runExec(
     ok?: true;
     output?: string;
     name?: string;
-    kind?: string;
     code?: string;
     message?: string;
     listeners: number[];
@@ -186,15 +191,15 @@ function runExec(
   const driver = path.join(dir, "driver.mts");
   writeFileSync(
     driver,
-    `import { runCodexExec } from ${JSON.stringify(path.join(REPO_ROOT, "src/lib/run-codex.ts"))};
+    `import { runAgent } from ${JSON.stringify(path.join(REPO_ROOT, "src/lib/run-agent.ts"))};
 const [outputPath, logPath] = process.argv.slice(2);
 let result;
 try {
-  const output = await runCodexExec({ ...${JSON.stringify(opts.exec ?? {})}, cwd: process.cwd(), input: "p\\n",
+  const output = await runAgent({ agent: "codex", timeoutMs: 60_000, ...${JSON.stringify(opts.exec ?? {})}, cwd: process.cwd(), prompt: "p\\n",
     outputPath, logPath, outputNoun: "answer" });
   result = { ok: true, output };
 } catch (e) {
-  result = { name: e.name, kind: e.kind, code: e.code, message: e.message };
+  result = { name: e.name, code: e.code, message: e.message };
 }
 const listeners = ["SIGTERM", "SIGINT", "SIGHUP"].map((s) => process.listenerCount(s));
 console.log(JSON.stringify({ ...result, listeners }));
@@ -213,7 +218,7 @@ console.log(JSON.stringify({ ...result, listeners }));
   return { stderr: res.stderr, trapped: existsSync(trapMarker), result: JSON.parse(res.stdout) };
 }
 
-test("runCodexExec never runs a `codex` in the cwd or a relative PATH entry, and runs the PATH one", () => {
+test("runAgent never runs a `codex` in the cwd or a relative PATH entry, and runs the PATH one", () => {
   const dir = tempDir("harry-rc-trap-");
   const { result, trapped } = runExec(path.join(dir, "out.md"), path.join(dir, "run.log"), {
     trap: true,
@@ -222,7 +227,7 @@ test("runCodexExec never runs a `codex` in the cwd or a relative PATH entry, and
   assert.equal(result.ok, true, String(result.message));
 });
 
-test("runCodexExec removes its signal listeners when spawn throws synchronously", () => {
+test("runAgent removes its signal listeners when spawn throws synchronously", () => {
   const dir = tempDir("harry-rc-throw-");
   const { result } = runExec(path.join(dir, "out.md"), path.join(dir, "run.log"), {
     exec: { reasoning: "bad\0arg" },
@@ -231,7 +236,7 @@ test("runCodexExec removes its signal listeners when spawn throws synchronously"
   assert.deepEqual(result.listeners, [0, 0, 0]);
 });
 
-test("runCodexExec spawns codex exec ephemeral behind the read-only sandbox, --skip-git-repo-check after it and stdin last", () => {
+test("runAgent spawns codex exec ephemeral behind the read-only sandbox, --skip-git-repo-check after it and stdin last", () => {
   const dir = tempDir("harry-rc-argv-");
   const record = path.join(dir, "record");
   const outputPath = path.join(dir, "out.md");
@@ -247,7 +252,7 @@ test("runCodexExec spawns codex exec ephemeral behind the read-only sandbox, --s
     "read-only",
     "--skip-git-repo-check",
     "-o",
-    outputPath,
+    `${outputPath}.partial`,
     "-c",
     'model_reasoning_effort="high"',
     "-",
@@ -270,62 +275,50 @@ test("an output that already ends with a newline gets no second one", () => {
   assert.equal(result.output, "The diff is fine.\n");
 });
 
-/** An output path whose parent is a regular file: chmod on it fails ENOTDIR, never ENOENT. */
-function unnarrowablePaths(): { outputPath: string; logPath: string } {
-  const dir = tempDir("harry-rc-narrow-");
-  writeFileSync(path.join(dir, "blocker"), "");
-  return { outputPath: path.join(dir, "blocker", "out.md"), logPath: path.join(dir, "run.log") };
-}
-
-test("a failed run whose output cannot be narrowed still reports codex's cause and log first", () => {
-  const { outputPath, logPath } = unnarrowablePaths();
-  const { stderr, result } = runExec(outputPath, logPath, {
-    fake: {
-      FAKE_CODEX_CLI_EXIT: "3",
-      FAKE_CODEX_CLI_OUTPUT: "skip",
-      FAKE_CODEX_CLI_STDERR: "ERROR: upstream said no\n",
-    },
-  });
-  assert.equal(result.kind, "exit", JSON.stringify(result));
-  assert.equal(result.message, "codex exec failed (exit 3).");
-  const report = `ERROR: upstream said no\nLog: ${logPath}\n`;
-  assert.ok(stderr.startsWith(report), stderr);
-  // The narrow failure is reported too, after the cause — never instead of it.
-  assert.match(stderr.slice(report.length), /^Could not narrow .*out\.md to owner-only.*ENOTDIR/m);
-});
-
-test("an empty-output run whose output cannot be narrowed reports the empty failure and log first", () => {
-  const { outputPath, logPath } = unnarrowablePaths();
-  const { stderr, result } = runExec(outputPath, logPath, {
-    fake: { FAKE_CODEX_CLI_OUTPUT: "skip" },
-  });
-  assert.equal(result.kind, "empty", JSON.stringify(result));
-  const report = `${NO_ERROR_LINE}\nLog: ${logPath}\n`;
-  assert.ok(stderr.startsWith(report), stderr);
-  assert.match(stderr.slice(report.length), /^Could not narrow .*ENOTDIR/m);
-});
-
-test("a successful run whose output cannot be narrowed still fails loudly", {
-  skip: process.platform !== "darwin" && "needs chflags to make chmod fail for the owner",
-}, () => {
-  const dir = tempDir("harry-rc-uchg-");
+test("an answer codex wrote as a new file, readable by others, ends up owner-only", () => {
+  const dir = tempDir("harry-rc-replaced-");
   const outputPath = path.join(dir, "out.md");
-  const logPath = path.join(dir, "run.log");
-  // Writes the answer, then makes it immutable: the owner's chmod fails EPERM.
   const shim = [
     'while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done',
     "cat >/dev/null",
-    'echo "the answer" > "$out"',
-    'chflags uchg "$out"',
+    'umask 022; rm -f "$out"; echo "the answer" > "$out"',
   ].join("\n");
-  try {
-    const { result } = runExec(outputPath, logPath, { shim });
-    assert.equal(result.ok, undefined, "a run whose output stays world-readable must not succeed");
-    assert.match(result.message ?? "", /EPERM/);
-  } finally {
-    spawnSync("chflags", ["nouchg", outputPath]);
-  }
-  assert.equal(readFileSync(outputPath, "utf8"), "the answer\n");
+  const { result } = runExec(outputPath, path.join(dir, "run.log"), { shim });
+  assert.equal(result.output, "the answer\n", result.message ?? "");
+  assert.equal((statSync(outputPath).mode & 0o777).toString(8), "600");
+});
+
+test("AC-12: codex stopped at the time limit leaves only the log, holding what it wrote", () => {
+  const dir = tempDir("harry-rc-limit-");
+  const logPath = path.join(dir, "run.log");
+  const shim = [
+    'while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done',
+    'echo "half an answer" > "$out"',
+    "exec /bin/sleep 20",
+  ].join("\n");
+  const { result } = runExec(path.join(dir, "out.md"), logPath, {
+    shim,
+    exec: { timeoutMs: 1_500 },
+  });
+  assert.match(result.message ?? "", /was stopped after/);
+  assert.deepEqual(readdirSync(dir), ["run.log"]);
+  assert.equal(readFileSync(logPath, "utf8"), "half an answer\n");
+});
+
+test("a successful run whose output cannot be narrowed fails loudly and never gets its final name", {
+  skip: process.getuid?.() === 0 && "root could narrow the system file this links to",
+}, () => {
+  const dir = tempDir("harry-rc-unowned-");
+  const outputPath = path.join(dir, "out.md");
+  const shim = [
+    'while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done',
+    "cat >/dev/null",
+    'ln -sf /etc/hosts "$out"',
+  ].join("\n");
+  const { result } = runExec(outputPath, path.join(dir, "run.log"), { shim });
+  assert.equal(result.ok, undefined, "a run whose output stays world-readable must not succeed");
+  assert.match(result.message ?? "", /EPERM/);
+  assert.ok(!readdirSync(dir).includes("out.md"), "it must not get its final name either");
 });
 
 // ─── a killed companion takes codex with it ─────────────────────────────────
@@ -418,7 +411,7 @@ for (const [command, signal] of [
     const cwd = command === "review" ? dirtyRepo() : dir;
     const companion = spawn(
       process.execPath,
-      [CLI, command, ...(command === "ask" ? ["hi"] : [])],
+      [CLI, command, "--third", "none", ...(command === "ask" ? ["hi"] : [])],
       {
         cwd,
         stdio: "ignore",
@@ -471,7 +464,7 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     const cwdFile = path.join(dir, "codex.cwd");
     writeFileSync(path.join(bin, "codex"), `#!/bin/sh\npwd > "${cwdFile}"\nexec sleep 30\n`);
     chmodSync(path.join(bin, "codex"), 0o755);
-    const companion = spawn(process.execPath, [CLI, "ask", "--isolated", "hi"], {
+    const companion = spawn(process.execPath, [CLI, "ask", "--third", "none", "--isolated", "hi"], {
       cwd: dir,
       stdio: "ignore",
       env: {
@@ -499,10 +492,12 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
   });
 }
 
-const runCodexExecCall = (dir: string, extra = ""): string =>
-  `runCodexExec({ ...${JSON.stringify({
+const runAgentCall = (dir: string, extra = ""): string =>
+  `runAgent({ ...${JSON.stringify({
+    agent: "codex",
+    timeoutMs: 60_000,
     cwd: dir,
-    input: "",
+    prompt: "",
     outputPath: path.join(dir, "out.md"),
     logPath: path.join(dir, "run.log"),
     outputNoun: "answer",
@@ -515,11 +510,11 @@ test("a signal that lands as spawn returns still takes codex with it", async () 
   const pidFile = path.join(dir, "codex.pid");
   writeFileSync(path.join(bin, "codex"), "#!/bin/sh\nexec sleep 30\n");
   chmodSync(path.join(bin, "codex"), 0o755);
-  const runCodex = path.join(REPO_ROOT, "src/lib/run-codex.ts");
+  const runAgentFile = path.join(REPO_ROOT, "src/lib/run-agent.ts");
   const script = `
     import { ChildProcess } from "node:child_process";
     import { writeFileSync } from "node:fs";
-    import { runCodexExec } from ${JSON.stringify(runCodex)};
+    import { runAgent } from ${JSON.stringify(runAgentFile)};
     const spawn = ChildProcess.prototype.spawn;
     ChildProcess.prototype.spawn = function (...args) {
       const result = spawn.apply(this, args);
@@ -527,7 +522,7 @@ test("a signal that lands as spawn returns still takes codex with it", async () 
       process.kill(process.pid, "SIGTERM");
       return result;
     };
-    ${runCodexExecCall(dir)};
+    ${runAgentCall(dir)};
   `;
   const companion = spawn(process.execPath, ["--input-type=module", "-e", script], {
     stdio: ["ignore", "ignore", "pipe"],
@@ -561,15 +556,15 @@ test("a signal whose forward to codex throws still re-raises on the companion", 
   const pidFile = path.join(dir, "codex.pid");
   writeFileSync(path.join(bin, "codex"), `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 30\n`);
   chmodSync(path.join(bin, "codex"), 0o755);
-  const runCodex = path.join(REPO_ROOT, "src/lib/run-codex.ts");
+  const runAgentFile = path.join(REPO_ROOT, "src/lib/run-agent.ts");
   const script = `
     import { ChildProcess } from "node:child_process";
     import { readFileSync } from "node:fs";
-    import { runCodexExec } from ${JSON.stringify(runCodex)};
+    import { runAgent } from ${JSON.stringify(runAgentFile)};
     ChildProcess.prototype.kill = function () {
       throw Object.assign(new Error("kill ENOSYS"), { code: "ENOSYS" });
     };
-    ${runCodexExecCall(dir)};
+    ${runAgentCall(dir)};
     const poll = setInterval(() => {
       let pid = "";
       try {
@@ -617,17 +612,17 @@ async function runWithOnStop(
   const log = path.join(dir, "order.log");
   writeFileSync(path.join(bin, "codex"), `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 30\n`);
   chmodSync(path.join(bin, "codex"), 0o755);
-  const runCodex = path.join(REPO_ROOT, "src/lib/run-codex.ts");
+  const runAgentFile = path.join(REPO_ROOT, "src/lib/run-agent.ts");
   const script = `
     import { ChildProcess } from "node:child_process";
     import { appendFileSync, readFileSync } from "node:fs";
-    import { runCodexExec } from ${JSON.stringify(runCodex)};
+    import { runAgent } from ${JSON.stringify(runAgentFile)};
     const kill = ChildProcess.prototype.kill;
     ChildProcess.prototype.kill = function (...args) {
       appendFileSync(${JSON.stringify(log)}, "kill\\n");
       return kill.apply(this, args);
     };
-    ${runCodexExecCall(dir, `onStop: () => { ${onStop(JSON.stringify(log))} }`)};
+    ${runAgentCall(dir, `onStop: () => { ${onStop(JSON.stringify(log))} }`)};
     const poll = setInterval(() => {
       let pid = "";
       try {

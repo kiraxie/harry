@@ -25,7 +25,7 @@ current design's vocabulary into the independent design.
 `ask --isolated` runs the model in a new empty working directory, so it finds no
 code, no project `CLAUDE.md` or `AGENTS.md` by looking around where it starts;
 the companion removes that directory itself, on success and on failure. The
-read-only sandbox can still read absolute paths; the prompt's "do not read the
+agent can still read absolute paths; the prompt's "do not read the
 filesystem" is what keeps it to the brief.
 
 1. Create a directory for the brief and note the path it prints:
@@ -37,25 +37,27 @@ filesystem" is what keeps it to the brief.
    turn can outlast the foreground timeout), `<D>` pasted as the literal path:
 
    ```bash
-   node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask --isolated "Design this subsystem from scratch, from the Background alone. You have no access to any codebase: do not read the filesystem or run commands. Give the design (data model, interfaces, mechanisms), then list every assumption you made where the Background was silent." --reasoning high --context @'<D>/brief.md'
+   node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask --second "${user_config.second_agent}" --second-model "${user_config.second_model}" --third "${user_config.third_agent}" --third-model "${user_config.third_model}" --isolated "Design this subsystem from scratch, from the Background alone. You have no access to any codebase: do not read the filesystem or run commands. Give the design (data model, interfaces, mechanisms), then list every assumption you made where the Background was silent." --reasoning high --context @'<D>/brief.md'
    ```
 
 4. Once the run has ended, remove the brief and its directory, only when its path
    carries the prefix; `rmdir` refuses a directory holding anything else:
    `case '<D>' in */harry-prompt.*) rm -f '<D>/brief.md' && rmdir '<D>';; esac`
 
-A call with no result after 20 minutes counts as a failure: stop the background
-task, then run step 4.
+The second agent from the plugin settings makes the design; when it fails or runs
+past 30 minutes, the third does. The companion holds that limit, so wait for the run
+to end.
 
 **On failure** — a non-zero exit, whose stdout is `# Ask Failed`, a blank line and
 one reason line, or a `Fatal error:` line on stderr — give the user the error text
-verbatim and the fix: `codex login` when it is not logged in; for a missing CLI,
-the reason line names the install. Then stop, and never present a failed run's
+verbatim and the fix its reason names: signing in to that agent's CLI, installing it,
+or picking other agents in the plugin settings. Then stop, and never present a failed run's
 stdout as the design. Never fall back to an agent in this repository: it reads the
 code and the project's `CLAUDE.md`, which is the anchoring this step exists to
 avoid.
 
-**On success**, show the answer to the user verbatim, before any comparison.
+**On success**, show the answer to the user verbatim, before any comparison, with
+stderr's `Answered by` line after it.
 
 ## 3. Compare
 

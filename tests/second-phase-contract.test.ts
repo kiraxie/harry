@@ -16,13 +16,15 @@ const secondPhase = (): string =>
       readFileSync(path.join(repoRoot, EXECUTING), "utf-8"),
       EXECUTING,
       "**Second phase.**",
-      "- **Codex lane**",
+      "- **Second reviewer lane**",
     ),
   );
 
 const LINES_OWED: Record<string, string[]> = {
   "each metrics facts file by its resolved absolute path": ["hit in the facts files"],
-  "each check the Codex report lists under `### Checks not run`": ["Codex check handed"],
+  "each check the second reviewer's report lists under `### Checks not run`": [
+    "second reviewer check handed",
+  ],
   "the first report": ["check the first report held back", "finding of the first report"],
   "the fact that metrics has ended and the checkout is free": [],
 };

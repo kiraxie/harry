@@ -28,7 +28,7 @@ export function git(cwd: string, args: string[]): CommandResult {
   if (command === null) {
     return { status: null, stdout: "", stderr: "", error: notFoundError("spawnSync git", "git") };
   }
-  const result = spawnSync(command, args, { cwd, encoding: "utf8" });
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return {
     status: result.status,
     stdout: result.stdout ?? "",
@@ -56,6 +56,16 @@ export function ensureGitRepository(cwd: string): string {
 
 export function getRepoRoot(cwd: string): string {
   return gitChecked(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim();
+}
+
+export function getRepoDirs(cwd: string): string[] {
+  const res = git(cwd, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--show-toplevel",
+    "--git-common-dir",
+  ]);
+  return res.status === 0 ? res.stdout.split("\n").filter(Boolean) : [];
 }
 
 export function getStoreDir(cwd: string): string {
@@ -135,4 +145,16 @@ export function resolveReviewTarget(cwd: string, options: { base?: string } = {}
   }
   const detected = detectDefaultBranch(cwd);
   return { mode: "branch", label: `branch diff against ${detected}`, baseRef: detected };
+}
+
+// The user's config may set an external diff tool or forced colour.
+const DIFF = ["diff", "--no-ext-diff", "--no-color"];
+
+/** What the git commands a review prompt names would print, for an agent that cannot run them. */
+export function readChange(cwd: string, target: ReviewTarget): string {
+  if (target.mode === "branch") {
+    return gitChecked(cwd, [...DIFF, `${target.baseRef}...HEAD`]).stdout;
+  }
+  const status = gitChecked(cwd, ["status", "--porcelain", "--untracked-files=all"]).stdout;
+  return `${status}\n${gitChecked(cwd, [...DIFF, "HEAD"]).stdout}`;
 }

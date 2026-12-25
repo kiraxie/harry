@@ -22,27 +22,17 @@ const logicalLines = (text: string): string[] =>
 const APPROVED: { file: string; line: string; why: string }[] = [
   {
     file: "commands/ask.md",
-    line: 'node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask "$(cat \'<D>/prompt.md\')" [--reasoning <low|medium|high|xhigh>] [--context @<file>|@-]',
+    line: 'node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask --second "${user_config.second_agent}" --second-model "${user_config.second_model}" --third "${user_config.third_agent}" --third-model "${user_config.third_model}" "$(cat \'<D>/prompt.md\')" [--reasoning <low|medium|high|xhigh>] [--context @<file>|@-]',
     why: "the user's prompt goes by file, so the shell never parses it",
   },
   {
     file: "commands/debate.md",
-    line: '| `gpt` | Bash: `node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask "$(cat \'<D>/prompt.md\')" --reasoning high`, run with `run_in_background: true` (a high-effort `ask` turn — harry sets no timeout of its own on the `codex exec` call it spawns — can run past the 10-min foreground Bash timeout — see below) |',
-    why: "the gpt prompt carries the topic and other voices' text, so it goes by file",
-  },
-  {
-    file: "commands/debate.md",
-    line: '| `gemini` | Bash: `agy -p "$(cat \'<D>/prompt.md\')" --model "Gemini 4 Argon (High)" --print-timeout 20m`, run with `run_in_background: true` (the foreground Bash timeout caps at 10m, below Gemini\'s worst case — see below) |',
-    why: "the gemini prompt carries the same text, so it goes by file",
-  },
-  {
-    file: "commands/debate.md",
-    line: "**`agy` is slow and high-variance — plan for it.** `agy -p` has answered the",
-    why: "prose naming the CLI; no call",
+    line: 'node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask --only <second|third> --second "${user_config.second_agent}" --second-model "${user_config.second_model}" --third "${user_config.third_agent}" --third-model "${user_config.third_model}" "$(cat \'<D>/prompt.md\')" --reasoning high',
+    why: "the prompt carries the topic and other voices' text, so it goes by file",
   },
   {
     file: "commands/rethink.md",
-    line: 'node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask --isolated "Design this subsystem from scratch, from the Background alone. You have no access to any codebase: do not read the filesystem or run commands. Give the design (data model, interfaces, mechanisms), then list every assumption you made where the Background was silent." --reasoning high --context @\'<D>/brief.md\'',
+    line: 'node "${CLAUDE_PLUGIN_ROOT}/dist/companion.cjs" ask --second "${user_config.second_agent}" --second-model "${user_config.second_model}" --third "${user_config.third_agent}" --third-model "${user_config.third_model}" --isolated "Design this subsystem from scratch, from the Background alone. You have no access to any codebase: do not read the filesystem or run commands. Give the design (data model, interfaces, mechanisms), then list every assumption you made where the Background was silent." --reasoning high --context @\'<D>/brief.md\'',
     why: "a fixed literal written in the command; the user's brief goes by --context @file",
   },
 ];

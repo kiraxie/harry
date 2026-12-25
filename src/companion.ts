@@ -5,17 +5,19 @@ import { runAsk } from "./commands/ask.ts";
 import { runItemRows } from "./commands/item-rows.ts";
 import { runMetrics } from "./commands/metrics.ts";
 import { runReview } from "./commands/review.ts";
-import { runSetup } from "./commands/setup.ts";
+import { QUERY_TIMEOUT_MS, runSetup } from "./commands/setup.ts";
 import { runStore } from "./commands/store.ts";
+import { toSlots } from "./lib/agent-slots.ts";
+import { AGENT_NAMES, REASONING_EFFORTS } from "./lib/agents.ts";
 import {
   assertKnownFlags,
   extractTask,
   flagEnum,
   flagPositiveInt,
   flagRequiredString,
+  flagSetting,
   parseArgs,
 } from "./lib/args.ts";
-import { REASONING_EFFORTS } from "./lib/run-codex.ts";
 
 // Every binary is resolved on a POSIX PATH and spawned without a shell; on
 // Windows that fails in confusing ways, so refuse up front instead.
@@ -28,12 +30,15 @@ function printUsage(): void {
   console.log(
     [
       "Usage:",
-      "  companion setup [--json]",
+      "  companion setup [--json] [agent flags]",
       "  companion review [--base <ref>] [--reasoning <low|medium|high|xhigh>]",
       "                   [--context <text|@file|@->] [--spec <text|@file|@->]",
       "                   [--architecture | --rereview <text|@file|@-> | --fix-check <text|@file|@->]",
-      "                   [focus...]",
+      "                   [agent flags] [focus...]",
       '  companion ask "<prompt>" [--reasoning <low|medium|high|xhigh>] [--context <text|@file|@->] [--isolated]',
+      "                [--only <second|third>] [agent flags]",
+      "  agent flags: [--second <codex|gemini|claude>] [--second-model <name>]",
+      "               [--third <codex|gemini|claude|none>] [--third-model <name>]",
       "  companion metrics --base <ref> --out <file> [--only <dir>]",
       "                    [--test-command <cmd>] [--coverage-command <cmd>]",
       "                    [--max-workers <n>] [--max-mutants <n>]",
@@ -45,12 +50,18 @@ function printUsage(): void {
       "  companion item-rows [targetDir]",
       "",
       "Commands:",
-      "  setup       Check Codex auth and availability",
-      "  review      Review the branch or working tree via `codex exec`",
+      "  setup       Check that the second and third agents can run",
+      "  review      Review the branch or working tree (read-only)",
       "  ask         Ask a single prompt (read-only) and print the answer",
       "  metrics     Run the installed crapper, dryer and mutator; write a facts file",
       "  store       Print the main checkout's .local path, its index and its item files",
       "  item-rows   Print the current item-store shape, the items to migrate and their membership and nested-milestone rows",
+      "",
+      "agents:",
+      "  The second agent (default codex) runs; when it is missing, fails, prints nothing or",
+      "  passes 30 minutes, the third (default gemini) does. The same agent twice is tried once.",
+      "  A model left empty is the CLI's own setting, or sonnet for claude.",
+      "  --only runs one of the two with no fallback, as a debate voice.",
       "",
       "metrics with --base (a unit's changed files):",
       "  A JavaScript or TypeScript file is measured from the dir of the nearest package.json",
@@ -127,16 +138,26 @@ async function main(): Promise<void> {
   // behavior (an unrecognized flag used to be swallowed).
   assertKnownFlags(command, flags);
 
+  const slots = toSlots({
+    second: flagEnum(flags, "second", AGENT_NAMES),
+    secondModel: flagSetting(flags, "second-model"),
+    third: flagEnum(flags, "third", [...AGENT_NAMES, "none"]),
+    thirdModel: flagSetting(flags, "third-model"),
+  });
+
   switch (command) {
     case "setup": {
       await runSetup({
+        slots,
         json: flags.json === true,
+        timeoutMs: QUERY_TIMEOUT_MS,
       });
       break;
     }
 
     case "review": {
       await runReview(process.cwd(), {
+        slots,
         base: flagRequiredString(flags, "base"),
         reasoning: flagEnum(flags, "reasoning", REASONING_EFFORTS),
         context: flagRequiredString(flags, "context"),
@@ -152,6 +173,8 @@ async function main(): Promise<void> {
     case "ask": {
       await runAsk(process.cwd(), {
         prompt: extractTask(args, flags),
+        slots,
+        only: flagEnum(flags, "only", ["second", "third"]),
         reasoning: flagEnum(flags, "reasoning", REASONING_EFFORTS),
         context: flagRequiredString(flags, "context"),
         isolated: flags.isolated === true,
