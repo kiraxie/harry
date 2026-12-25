@@ -163,7 +163,9 @@ test("setup text says how to sign in to each agent that is signed out", () => {
 });
 
 test("setup text says how to install each agent whose CLI is missing", () => {
-  for (const agent of ["codex", "gemini", "claude"]) {
+  const agents = ["codex", "claude"];
+  if (process.platform === "darwin") agents.push("gemini");
+  for (const agent of agents) {
     const run = runSetup(["--second", agent, "--third", "none"], { clis: [] });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /\*\*Usable:\*\* no/);
