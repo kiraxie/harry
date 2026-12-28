@@ -35,3 +35,11 @@ test("only groups.ts turns a group-relative path into a repo path or back", () =
     "the scan's patterns still match groups.ts's own rule",
   );
 });
+
+test("no localeCompare and no comparator-less sort in the metrics modules", () => {
+  for (const file of [...sources("src/lib/metrics"), "src/commands/metrics.ts"]) {
+    const text = readFileSync(path.join(ROOT, file), "utf8");
+    assert.doesNotMatch(text, /localeCompare\(/, file);
+    assert.doesNotMatch(text, /\.sort\(\)/, file);
+  }
+});

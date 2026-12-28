@@ -7,8 +7,7 @@ import { failureTail, runToolPython, type Tool, type ToolRun } from "./tools.ts"
 
 /**
  * The overlay check: whether mutator's worker can measure a file at all, and which
- * tests its mutants run. It runs as the cap selects sites (src/lib/metrics/select.ts),
- * wired in by src/commands/metrics.ts. Once mutator checks the first itself, only the
+ * tests its mutants run. src/commands/metrics.ts runs it before mutator. Once mutator checks the first itself, only the
  * NotMeasured verdict goes: the covering tests are still read from the canary run.
  */
 

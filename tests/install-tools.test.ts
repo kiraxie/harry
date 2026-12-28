@@ -10,9 +10,11 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -381,6 +383,69 @@ test("metrics reads a venv off the pins as not installed, though the sync that b
   );
 });
 
+/** Every pinned tool built, crapper's tree-sitter at another version, dryer's absent. */
+function mixedTools(home: string): string {
+  const dir = path.join(home, ".claude", "harry", "tools");
+  for (const t of PINNED_TOOLS) {
+    const clone = path.join(dir, t.name);
+    const site = path.join(clone, ".venv/lib/python3.13/site-packages");
+    mkdirSync(path.join(clone, ".venv/bin"), { recursive: true });
+    for (const exe of [t.name, ".venv/bin/python"])
+      writeFileSync(path.join(clone, exe), "#!/bin/sh\n", { mode: 0o755 });
+    mkdirSync(path.join(site, `${t.dist}-0.1.0.dist-info`), { recursive: true });
+    for (const { dist, version } of t.requires) {
+      if (t.name === "dryer" && dist === "tree-sitter") continue;
+      const at = t.name === "crapper" && dist === "tree-sitter" ? "0.25.0" : version;
+      mkdirSync(path.join(site, `${dist.replaceAll("-", "_")}-${at}.dist-info`));
+    }
+  }
+  return dir;
+}
+
+test("metrics reads a tool with a pinned dependency at another version as outdated, naming both versions, and one that lacks it as not installed", () => {
+  const home = tempDir("harry-tools-home-");
+  mixedTools(home);
+
+  const [crapper, dryer, mutator] = inHome(
+    () => [findTool("crapper"), findTool("dryer"), findTool("mutator")],
+    home,
+  );
+
+  assert.ok(isMissing(crapper) && isMissing(dryer));
+  assert.equal(crapper.state, "outdated");
+  const venv = "~/.claude/harry/tools/crapper/.venv";
+  assert.equal(
+    crapper.missing,
+    `outdated (tree-sitter 0.25.0 in the venv at ${venv}, needs 0.26.1; \`/harry:sync --tools\` updates it, or run \`${venv}/bin/python -m pip install tree-sitter==0.26.1 tree-sitter-language-pack==1.25.2\` by hand when sync leaves the clone as is)`,
+  );
+  assert.equal(dryer.state, "missing");
+  assert.match(dryer.missing, /^not installed \(venv at .* lacks tree-sitter==0\.26\.1; /);
+  assert.ok(!isMissing(mutator));
+});
+
+test("install.mjs without --tools prints one line per outdated tool, naming --tools, and changes nothing in the tools dir", () => {
+  const home = tempDir("harry-tools-cli-home-");
+  const dir = mixedTools(home);
+  const tree = () =>
+    readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .sort()
+      .map((f) => [f, statSync(path.join(dir, f)).mtimeMs]);
+  const before = tree();
+
+  const plain = spawnSync(process.execPath, [INSTALL], installEnv(home));
+  const removed = spawnSync(process.execPath, [INSTALL, "--remove"], installEnv(home));
+
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.deepEqual(
+    plain.stdout.split("\n").filter((l) => l.startsWith("tool ")),
+    [
+      "tool crapper: outdated (tree-sitter 0.25.0, needs 0.26.1); /harry:sync --tools updates it, unless its clone has local changes",
+    ],
+  );
+  assert.doesNotMatch(removed.stdout, /outdated/);
+  assert.deepEqual(tree(), before);
+});
+
 test("a first run that fails before building a venv reports stderr, then the spawn error, then the exit status", () => {
   const cases = [
     { name: "stderr", launcher: FAILS_WITHOUT_VENV, want: () => "python3: command not found" },
@@ -581,13 +646,13 @@ function overlayImports(): { module: string; names: string[] }[] {
   }));
 }
 
-const PIN_MOVED = `the mutator pin moved: re-read worker_count (workers.py) at the new commit, update runCost in src/lib/metrics/mutator.ts and the executing skill's Workers bullet to match; check that src/lib/metrics/overlay-check.py's imports (${overlayImports()
+const PIN_MOVED = `the mutator pin moved: re-read worker_count (workers.py) at the new commit, update fileCost in src/lib/metrics/mutator.ts and the executing skill's Workers bullet to match; check that src/lib/metrics/overlay-check.py's imports (${overlayImports()
   .map((i) => `${i.names.join(", ")} from ${i.module}`)
   .join(
     "; ",
   )}) still build and run a worker as mutator does; then set SCHEDULE_READ_AT to the new pin`;
 
-test("the mutator pin is the commit runCost's scheduling facts and the overlay check's imports were read at", () => {
+test("the mutator pin is the commit fileCost's scheduling facts and the overlay check's imports were read at", () => {
   const pin = PINNED_TOOLS.find((t) => t.name === "mutator")?.commit;
   assert.equal(pin, SCHEDULE_READ_AT, PIN_MOVED);
 });
@@ -625,7 +690,12 @@ test("toolReadiness names the first missing piece, and finds the package by the 
     launcher?: boolean;
     python?: boolean;
     dirs?: string[];
-    want: { kind: string; path: string; lacks?: { dist: string; version: string } } | null;
+    want: {
+      kind: string;
+      path: string;
+      lacks?: { dist: string; version: string };
+      found?: string;
+    } | null;
   }[] = [
     { name: "no launcher", launcher: false, want: { kind: "launcher", path: "mutator" } },
     { name: "no venv Python", python: false, want: { kind: "python", path: ".venv/bin/python" } },
@@ -677,6 +747,23 @@ test("toolReadiness names the first missing piece, and finds the package by the 
       name: "a pinned dependency at another version",
       tool: { ...pin, requires: [{ dist: "tree-sitter-language-pack", version: "1.25.2" }] },
       dirs: ["mutator-0.1.0.dist-info", "tree_sitter_language_pack-2.2.0.dist-info"],
+      want: {
+        kind: "outdated",
+        path: ".venv",
+        lacks: { dist: "tree-sitter-language-pack", version: "1.25.2" },
+        found: "2.2.0",
+      },
+    },
+    {
+      name: "an absent pinned dependency is named before one at another version",
+      tool: {
+        ...pin,
+        requires: [
+          { dist: "tree-sitter", version: "0.26.1" },
+          { dist: "tree-sitter-language-pack", version: "1.25.2" },
+        ],
+      },
+      dirs: ["mutator-0.1.0.dist-info", "tree_sitter-0.25.0.dist-info"],
       want: {
         kind: "dependency",
         path: ".venv",

@@ -47,8 +47,10 @@ crapper, dryer and mutator (unclebob, 0BSD) into `~/.claude/harry/tools/<tool>` 
 commits harry pins, and runs each once so its Python venv is built now. An existing
 clean clone moves to the pin; a clone with local changes is left as is and reported.
 These are the tools `companion metrics` runs (`skills/executing/SKILL.md` **Steps**,
-`/audit`); without them metrics reports each as not installed. Without `--tools`, sync
-never touches that tools dir. The tools need Python 3.11 or newer.
+`/audit`); without one, metrics reports it as not installed, though a unit's run names a
+missing mutator only when it was asked for one. Without `--tools`, sync changes nothing in
+that tools dir; it prints one line per installed tool whose pinned dependency is at another
+version, naming `--tools`. The tools need Python 3.11 or newer.
 
 It deploys a snapshot of the plugin's current `HARRY.md` to
 `~/.claude/harry/HARRY.md` and inserts into `~/.claude/CLAUDE.md` a marker-wrapped

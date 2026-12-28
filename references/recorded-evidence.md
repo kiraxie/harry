@@ -15,7 +15,7 @@ A **record** is a check a `## Progress` line reports, of one of five **kinds**:
 | mutant replay | `mutant at <sha7>: <file>:<line> <mutation>, <killed by <test> \| survived>` | the file it mutates and the test it names |
 | test watched failing | `AC-<n>: watched failing at <sha7>: <test>, <the failure it gave>` | the test it names, as the first commit after `<sha7>` to add or change it has it |
 | probe | `AC-<n>: probe at <sha7>: <prompt>, old → <answer>, new → <answer> (<fixture>, <reply>)` | the probed text, as its saved fixture holds it |
-| metrics run | `metrics at <sha7>: <tools>, 1-minute load <load> — <facts file>` | the files whose sites it lists |
+| metrics run | `metrics at <sha7>: <tools>, 1-minute load <load> — <facts file>` | the files it lists |
 
 A line that reports several checks holds several records; a line naming
 a commit range is recorded at the range's head. Your value is your independence; a
@@ -33,7 +33,8 @@ record saves you only the re-runs you do not need, never the judgment.
      review, with no new model call; a probe line that cites no saved fixture or reply
      is no record (rule 4);
    - a metrics run: replay by hand one site it lists, or one mutant of your own on a
-     line the run covered when it lists none — never a new metrics run.
+     line the run covered when it lists none or mutator was not requested — never a new
+     metrics run.
 
    A record that reports mutants without naming them is sampled with one or two
    mutants of your own on the lines it covers.

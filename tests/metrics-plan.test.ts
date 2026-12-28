@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { runCost } from "../src/lib/metrics/mutator.ts";
+import { fileCost } from "../src/lib/metrics/mutator.ts";
 import {
-  calls,
   collisionRepo,
   fakeBin,
   fiveSiteRepo,
@@ -12,13 +11,12 @@ import {
   lastLine,
   makeRepo,
   mutatorHome,
-  mutatorRuns,
-  overlayChecks,
   PKG,
-  pmCalls,
+  runMetrics,
   runPlan,
   status,
   tempDir,
+  toolSection,
   writeExecutable,
 } from "./metrics-harness.ts";
 
@@ -32,7 +30,7 @@ test("a scan that prints a handed file's header twice fails --plan, naming it", 
 process.stdout.write(a + a + "Scan: 0 mutation sites in src/b.ts\\n");`,
   );
 
-  const plan = runPlan(repo, home, fakeBin());
+  const plan = runPlan(repo, home, fakeBin(), ["--mutate", "src/a.ts"]);
 
   assert.notEqual(plan.status, 0, plan.stdout);
   assert.match(
@@ -44,8 +42,10 @@ process.stdout.write(a + a + "Scan: 0 mutation sites in src/b.ts\\n");`,
 
 test("--plan names the per-test runs Estimate: leaves out only where the check builds a per-test map", () => {
   const map = /one run alone of each test file/;
-  const node = runPlan(collisionRepo(), mutatorHome(), fakeBin());
+  const node = runPlan(collisionRepo(), mutatorHome(), fakeBin(), ["--mutate", "src/a.ts"]);
   const covered = runPlan(collisionRepo(), mutatorHome(), fakeBin(), [
+    "--mutate",
+    "src/a.ts",
     "--coverage-command",
     "npm test",
   ]);
@@ -56,6 +56,7 @@ test("--plan names the per-test runs Estimate: leaves out only where the check b
     ),
     mutatorHome(),
     fakeBin(),
+    ["--mutate", "src/b.py"],
   );
 
   for (const res of [node, covered, python]) assert.equal(res.status, 0, res.stderr);
@@ -64,39 +65,7 @@ test("--plan names the per-test runs Estimate: leaves out only where the check b
   assert.doesNotMatch(python.stdout, map, python.stdout);
 });
 
-test("--plan prints the changed-line sites per group, the cores and the load, running nothing and changing nothing", () => {
-  const repo = collisionRepo();
-  const home = mutatorHome();
-  const bin = fakeBin();
-  const before = status(repo);
-
-  const res = runPlan(repo, home, bin);
-
-  assert.equal(res.status, 0, res.stderr);
-  assert.match(
-    res.stdout,
-    /^- \. \(node\): 2 on changed lines, 2 rounds, 6 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
-    res.stdout,
-  );
-  assert.match(
-    res.stdout,
-    /^ {2}- src\/a\.ts: 1 on changed lines, 1 worker, 1 round, 3 check runs$/m,
-    res.stdout,
-  );
-  assert.match(
-    res.stdout,
-    /^ {2}- src\/b\.ts: 1 on changed lines, 1 worker, 1 round, 3 check runs$/m,
-    res.stdout,
-  );
-  assert.match(res.stdout, /^Cores: 3$/m);
-  assert.match(res.stdout, /^Load average: 1 min \d+\.\d\d · 5 min \d+\.\d\d$/m);
-  assert.deepEqual(pmCalls(bin), []);
-  assert.deepEqual(mutatorRuns(home), []);
-  assert.deepEqual(calls(home, "crapper"), []);
-  assert.equal(status(repo), before);
-});
-
-test("runCost takes mutator's workers per file, the fewest of sites, cores and --max-workers, and rounds up", () => {
+test("fileCost takes mutator's workers per file, the fewest of sites, cores and --max-workers, and rounds up", () => {
   const rows: [number, number | null, number, { workers: number; rounds: number }][] = [
     [1, null, 8, { workers: 1, rounds: 1 }],
     [2, null, 8, { workers: 2, rounds: 1 }],
@@ -107,57 +76,24 @@ test("runCost takes mutator's workers per file, the fewest of sites, cores and -
     [5, null, 0, { workers: 1, rounds: 5 }],
   ];
   for (const [count, maxWorkers, cores, want] of rows) {
-    const sites = Array.from({ length: count }, (_, i) => ({ file: "f.ts", line: i + 1 }));
-    const cost = runCost(sites, maxWorkers, cores);
-    const row = `${count}, ${maxWorkers}, ${cores}`;
-    assert.deepEqual([...cost.files], [["f.ts", want]], row);
-    assert.equal(cost.rounds, want.rounds, row);
+    assert.deepEqual(fileCost(count, maxWorkers, cores), want, `${count}, ${maxWorkers}, ${cores}`);
   }
-});
-
-test("runCost sums the files' rounds, since mutator runs one file at a time", () => {
-  const sites = ["a.ts", "a.ts", "a.ts", "b.ts"].map((file, i) => ({ file, line: i + 1 }));
-
-  const cost = runCost(sites, 2, 8);
-
-  assert.deepEqual(
-    [...cost.files],
-    [
-      ["a.ts", { workers: 2, rounds: 2 }],
-      ["b.ts", { workers: 1, rounds: 1 }],
-    ],
-  );
-  assert.equal(cost.rounds, 3);
 });
 
 test("--plan --max-workers sets the workers and rounds it prints", () => {
   const repo = fiveSiteRepo();
   const home = mutatorHome();
+  const mutate = ["--mutate", "src/a.ts"];
 
-  const one = runPlan(repo, home, fakeBin(), ["--max-workers", "1"]);
-  const four = runPlan(repo, home, fakeBin(), ["--max-workers", "4"]);
+  const one = runPlan(repo, home, fakeBin(), [...mutate, "--max-workers", "1"]);
+  const four = runPlan(repo, home, fakeBin(), [...mutate, "--max-workers", "4"]);
 
   assert.equal(one.status, 0, one.stderr);
   assert.equal(four.status, 0, four.stderr);
-  assert.match(
-    one.stdout,
-    /^- \. \(node\): 5 on changed lines, 5 rounds, 3 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
-    one.stdout,
-  );
-  assert.match(
-    one.stdout,
-    /^ {2}- src\/a\.ts: 5 on changed lines, 1 worker, 5 rounds, 3 check runs$/m,
-    one.stdout,
-  );
+  assert.match(one.stdout, /^- src\/a\.ts: 5 on changed lines, 1 worker, 5 rounds, 3 check runs/m);
   assert.match(
     four.stdout,
-    /^- \. \(node\): 5 on changed lines, 2 rounds, 3 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
-    four.stdout,
-  );
-  assert.match(
-    four.stdout,
-    /^ {2}- src\/a\.ts: 5 on changed lines, 3 workers, 2 rounds, 3 check runs$/m,
-    four.stdout,
+    /^- src\/a\.ts: 5 on changed lines, 3 workers, 2 rounds, 3 check runs/m,
   );
 });
 
@@ -169,7 +105,7 @@ function repoWithPython(base: Record<string, string>, change: Record<string, str
   return repo;
 }
 
-test("--plan ends with one coverage run per group and one baseline per file, two groups at one dir included", () => {
+test("--plan ends with one coverage run per group and one baseline for the named file, two groups at one dir included", () => {
   const repo = repoWithPython(
     { "package.json": PKG, "pyproject.toml": "[project]\nname = 'p'\n" },
     {
@@ -180,96 +116,15 @@ test("--plan ends with one coverage run per group and one baseline per file, two
   const home = mutatorHome();
   const before = status(repo);
 
-  const res = runPlan(repo, home, fakeBin(), ["--max-workers", "1"]);
+  const res = runPlan(repo, home, fakeBin(), ["--mutate", "src/a.ts", "--max-workers", "1"]);
 
   assert.equal(res.status, 0, res.stderr);
   assert.equal(
     lastLine(res.stdout),
-    "Estimate: 2 coverage runs + 2 baselines + 9 test-command rounds (3 for mutants, 6 for overlay checks)",
+    "Estimate: 2 coverage runs + 1 baseline + 5 test-command rounds (2 for mutants, 3 for overlay checks)",
     res.stdout,
   );
   assert.equal(status(repo), before);
-});
-
-test("--plan counts no baseline for a file the cap leaves out", () => {
-  const repo = repoWithPython(
-    { "package.json": PKG, "pyproject.toml": "[project]\nname = 'p'\n" },
-    {
-      "src/b.py": "B = 1  # // mut 1 0 killed\n",
-      "src/c.ts": "export const c = 1; // mut 1 0 killed\n",
-    },
-  );
-  const home = mutatorHome();
-
-  const res = runPlan(repo, home, fakeBin(), ["--max-mutants", "1"]);
-
-  assert.equal(res.status, 0, res.stderr);
-  assert.equal(
-    lastLine(res.stdout),
-    "Estimate: 2 coverage runs + 1 baseline + 4 test-command rounds (1 for mutants, 3 for overlay checks)",
-    res.stdout,
-  );
-  assert.match(
-    res.stdout,
-    /^- \. \(node\): 1 on changed lines, 0 selected \(--max-mutants 1\), 0 rounds, 0 check runs$/m,
-    res.stdout,
-  );
-});
-
-/** Three files, one changed-line site each. */
-function threeFileRepo(): string {
-  return makeRepo(
-    { "package.json": PKG },
-    {
-      "src/a.ts": "export const a = 1; // mut 1 0 killed\n",
-      "src/b.ts": "export const b = 1; // mut 1 0 killed\n",
-      "src/c.ts": "export const c = 1; // mut 1 0 killed\n",
-    },
-  );
-}
-
-test("--plan under a cap counts check runs for the handed files only, assuming every checked file passes", () => {
-  const repo = threeFileRepo();
-  const home = mutatorHome();
-
-  const res = runPlan(repo, home, fakeBin(), ["--max-mutants", "1"]);
-
-  assert.equal(res.status, 0, res.stderr);
-  assert.deepEqual(overlayChecks(home), []);
-  const lines = res.stdout.trimEnd().split("\n");
-  assert.ok(
-    lines.includes(
-      "The estimate assumes every checked file passes the overlay check; each file it rejects adds 3 check runs and moves its share of the cap to later files.",
-    ),
-    res.stdout,
-  );
-  assert.equal(
-    lastLine(res.stdout),
-    "Estimate: 1 coverage run + 1 baseline + 4 test-command rounds (1 for mutants, 3 for overlay checks)",
-    res.stdout,
-  );
-});
-
-test("--plan without a cap counts check runs for every file, assuming every checked file passes", () => {
-  const repo = threeFileRepo();
-  const home = mutatorHome();
-
-  const res = runPlan(repo, home, fakeBin());
-
-  assert.equal(res.status, 0, res.stderr);
-  assert.deepEqual(overlayChecks(home), []);
-  const lines = res.stdout.trimEnd().split("\n");
-  assert.ok(
-    lines.includes(
-      "The estimate assumes every checked file passes the overlay check; a file it rejects runs none of its mutants.",
-    ),
-    res.stdout,
-  );
-  assert.equal(
-    lastLine(res.stdout),
-    "Estimate: 1 coverage run + 3 baselines + 12 test-command rounds (3 for mutants, 9 for overlay checks)",
-    res.stdout,
-  );
 });
 
 test("--plan counts no coverage run for a skipped coverage plan unless --coverage-command replaces it", () => {
@@ -279,8 +134,13 @@ test("--plan counts no coverage run for a skipped coverage plan unless --coverag
   );
   const home = mutatorHome();
 
-  const own = runPlan(repo, home, fakeBin());
-  const replaced = runPlan(repo, home, fakeBin(), ["--coverage-command", "true"]);
+  const own = runPlan(repo, home, fakeBin(), ["--mutate", "src/a.ts"]);
+  const replaced = runPlan(repo, home, fakeBin(), [
+    "--mutate",
+    "src/a.ts",
+    "--coverage-command",
+    "true",
+  ]);
 
   assert.equal(own.status, 0, own.stderr);
   assert.equal(
@@ -315,81 +175,55 @@ test("--plan exits non-zero when a scan's listed sites disagree with its own cou
     'process.stdout.write("Scan: 3 mutation sites in src/a.ts\\n  src/a.ts:5 1 -> 0  [defn/fn]\\n");',
   );
 
-  const res = runPlan(repo, home, fakeBin());
+  const res = runPlan(repo, home, fakeBin(), ["--mutate", "src/a.ts"]);
 
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /lists 1 sites in src\/a\.ts but counts 3/, res.stderr);
 });
 
-/** `a.ts` and `b.ts` hold unchanged sites on lines the other changed; `c.ts` changed no site at all. */
-test("--plan counts each file's sites on its own changed lines, never one on a line only another file changed", () => {
-  const lines = (marks: Record<number, string>) =>
-    Array.from({ length: 6 }, (_, i) => `export const v${i + 1} = ${marks[i + 1] ?? "1;"}`).join(
-      "\n",
-    );
+test("--plan counts no baseline, round or check run for a file whose changed lines hold no site", () => {
   const repo = makeRepo(
     {
       "package.json": PKG,
-      "src/a.ts": lines({}),
-      "src/b.ts": lines({ 3: "1; // mut 1 0 killed", 5: "1; // mut 1 0 killed" }),
-      "src/c.ts": lines({ 5: "1; // mut 1 0 killed" }),
+      "src/c.ts": "export const a = 1;\nexport const b = 1; // mut 1 0 killed\n",
     },
-    {
-      "src/a.ts": lines({ 3: "2;", 5: "1; // mut 1 0 killed" }),
-      "src/b.ts": lines({
-        2: "1; // mut 1 0 killed",
-        3: "1; // mut 1 0 killed",
-        5: "1; // mut 1 0 killed",
-      }),
-      "src/c.ts": lines({ 1: "2;", 5: "1; // mut 1 0 killed" }),
-    },
+    { "src/c.ts": "export const a = 2;\nexport const b = 1; // mut 1 0 killed\n" },
   );
-  const home = mutatorHome();
 
-  const res = runPlan(repo, home, fakeBin());
+  const res = runPlan(repo, mutatorHome(), fakeBin(), ["--mutate", "src/c.ts"]);
 
   assert.equal(res.status, 0, res.stderr);
   assert.match(
     res.stdout,
-    /^- \. \(node\): 2 on changed lines, 2 rounds, 6 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
+    /^- src\/c\.ts: 0 on changed lines, 0 workers, 0 rounds, 0 check runs$/m,
     res.stdout,
   );
-  assert.match(
-    res.stdout,
-    /^ {2}- src\/a\.ts: 1 on changed lines, 1 worker, 1 round, 3 check runs$/m,
-    res.stdout,
+  assert.equal(
+    lastLine(res.stdout),
+    "Estimate: 1 coverage run + 0 baselines + 0 test-command rounds (0 for mutants, 0 for overlay checks)",
   );
-  assert.match(
-    res.stdout,
-    /^ {2}- src\/b\.ts: 1 on changed lines, 1 worker, 1 round, 3 check runs$/m,
-    res.stdout,
-  );
-  assert.doesNotMatch(res.stdout, /src\/c\.ts/, res.stdout);
 });
 
-test("--plan --max-mutants prints the cap's selection and the rounds it takes", () => {
+/** Lists 14 sites for `src/a.ts`, more stdout than a 12-line tail holds, then skips `src/b.ts` on stderr. */
+const SCAN_SKIPS_B = `const site = "  src/a.ts:5 1 -> 0  [defn/fn]\\n";
+process.stdout.write("Scan: 14 mutation sites in src/a.ts\\n" + site.repeat(14));
+process.stderr.write("Skipping test file src/b.ts\\n");`;
+
+test("a scan that prints no header for the file fails --plan and the mutator section, naming it", () => {
   const repo = collisionRepo();
-  const home = mutatorHome();
-  const bin = fakeBin();
-  const before = status(repo);
+  const home = tempDir("harry-metrics-home-");
+  installStub(home, "mutator", SCAN_SKIPS_B);
 
-  const res = runPlan(repo, home, bin, ["--max-mutants", "1"]);
+  const plan = runPlan(repo, home, fakeBin(), ["--mutate", "src/b.ts"]);
+  const run = runMetrics(repo, home, { mutate: "src/b.ts", binDir: fakeBin() });
 
-  assert.equal(res.status, 0, res.stderr);
+  assert.notEqual(plan.status, 0, plan.stdout);
+  assert.match(plan.stderr, /mutator --scan printed no header for src\/b\.ts/, plan.stderr);
+  assert.match(plan.stderr, /Skipping test file src\/b\.ts/, plan.stderr);
+  assert.equal(run.status, 0, run.stderr);
   assert.match(
-    res.stdout,
-    /^- \. \(node\): 2 on changed lines, 1 selected \(--max-mutants 1\), 1 round, 3 check runs; and per checked file, one run alone of each test file the check finds loading it, which Estimate: does not count$/m,
-    res.stdout,
+    toolSection(run.facts, "mutator"),
+    /failed: .*mutator --scan printed no header for src\/b\.ts/s,
+    run.facts,
   );
-  assert.match(
-    res.stdout,
-    /^ {2}- src\/a\.ts: 1 on changed lines, 1 selected, 1 worker, 1 round, 3 check runs$/m,
-  );
-  assert.match(
-    res.stdout,
-    /^ {2}- src\/b\.ts: 1 on changed lines, 0 selected, 0 workers, 0 rounds, 0 check runs$/m,
-  );
-  assert.deepEqual(mutatorRuns(home), []);
-  assert.deepEqual(pmCalls(bin), []);
-  assert.equal(status(repo), before);
 });

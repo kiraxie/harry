@@ -8,7 +8,7 @@ import { resolveOnPath } from "../path-search.ts";
 import { throwIfInterrupted } from "./interrupt.ts";
 
 /**
- * The one order for paths, the cap's and every listing's: UTF-16 code units, which match
+ * The one order for paths, every listing's: UTF-16 code units, which match
  * git's byte order for ASCII and for BMP paths below U+E000.
  */
 export function byPath(a: string, b: string): number {

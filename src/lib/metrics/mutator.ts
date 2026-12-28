@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { parseEdn } from "./edn.ts";
 import { groupPath, repoPath } from "./groups.ts";
-import { rethrowInterrupt } from "./interrupt.ts";
 import { byPath } from "./scope.ts";
 import { failureTail, runTool, type Tool } from "./tools.ts";
 
@@ -16,12 +15,6 @@ export interface Outcome {
   mutant: string;
   form: string;
   survived: boolean;
-}
-
-/** A mutation site `mutator --scan` lists; `file` is relative to the scanned root. */
-export interface Site {
-  file: string;
-  line: number;
 }
 
 export interface MutatorRun {
@@ -52,43 +45,24 @@ const SCAN_HEADER = /^Scan: (\d+) mutation sites in (.+)$/;
 // the last snapshot; mutator may close the list with a "* marks …" legend.
 const SCAN_SITE = /^[* ] (.+?):(\d+) /;
 
-/**
- * Parses `mutator --scan` output for the handed `files`: a file whose listed sites
- * disagree with its own count, or a handed file without exactly one header, is an error.
- */
-function parseScan(stdout: string, files: string[], tail: string): Site[] {
-  const sites: Site[] = [];
-  const headers = new Map<string, number>();
-  let current: { file: string; expected: number; listed: number } | null = null;
-  const close = () => {
-    if (current && current.listed !== current.expected) {
-      throw new Error(
-        `mutator --scan lists ${current.listed} sites in ${current.file} but counts ${current.expected}`,
-      );
-    }
-  };
+/** The line of each site `mutator --scan` lists in `file`, checked against its own count. */
+function parseScan(stdout: string, file: string, tail: string): number[] {
+  const sites: number[] = [];
+  const counts: number[] = [];
   for (const line of stdout.split("\n")) {
     const header = SCAN_HEADER.exec(line);
-    if (header) {
-      close();
-      current = { file: header[2], expected: Number(header[1]), listed: 0 };
-      headers.set(header[2], (headers.get(header[2]) ?? 0) + 1);
-      continue;
-    }
+    if (header?.[2] === file) counts.push(Number(header[1]));
     const site = SCAN_SITE.exec(line);
-    if (!site || current === null || site[1] !== current.file) continue;
-    current.listed++;
-    sites.push({ file: site[1], line: Number(site[2]) });
+    if (site?.[1] === file) sites.push(Number(site[2]));
   }
-  close();
-  const missing = files.filter((f) => !headers.has(f));
-  const repeated = files.filter((f) => (headers.get(f) ?? 0) > 1);
-  if (missing.length > 0 || repeated.length > 0) {
-    const why = [
-      missing.length > 0 ? `printed no header for ${missing.join(", ")}` : "",
-      repeated.length > 0 ? `printed more than one header for ${repeated.join(", ")}` : "",
-    ].filter(Boolean);
-    throw new Error(`mutator --scan ${why.join(" and ")}\n${tail}`);
+  if (counts.length !== 1) {
+    const headers = counts.length === 0 ? "no header" : "more than one header";
+    throw new Error(`mutator --scan printed ${headers} for ${file}\n${tail}`);
+  }
+  if (sites.length !== counts[0]) {
+    throw new Error(
+      `mutator --scan lists ${sites.length} sites in ${file} but counts ${counts[0]}`,
+    );
   }
   return sites;
 }
@@ -99,29 +73,18 @@ export interface Place {
 }
 
 /**
- * Lists the mutation sites in `files` (relative to the group) on `lines`, running no
+ * The line of each mutation site in `file` (relative to the group) on `lines`, running no
  * test. A symlink is not handed: it has no sites of its own, and mutator reports
  * its target's path.
  */
-function scanSites(tool: Tool, place: Place, handed: string[], lines: number[]): Site[] {
-  const files = handed
-    .map((f) => repoPath(place, f))
-    .filter((f) => !lstatSync(path.join(place.root, f)).isSymbolicLink());
-  if (files.length === 0 || lines.length === 0) return [];
-  const run = runTool(tool, [
-    "--root",
-    place.root,
-    "--scan",
-    "--no-coverage",
-    "--lines",
-    lines.join(","),
-    ...files,
-  ]);
+export function scanSites(tool: Tool, place: Place, file: string, lines: Set<number>): number[] {
+  const at = repoPath(place, file);
+  if (lines.size === 0 || lstatSync(path.join(place.root, at)).isSymbolicLink()) return [];
+  const on = [...lines].sort((a, b) => a - b).join(",");
+  const args = ["--root", place.root, "--scan", "--no-coverage", "--lines", on, at];
+  const run = runTool(tool, args);
   if (run.status !== 0) throw new Error(`mutator --scan exited ${run.status}\n${failureTail(run)}`);
-  return parseScan(run.stdout, files, failureTail(run)).map((s) => ({
-    ...s,
-    file: groupPath(place, s.file),
-  }));
+  return parseScan(run.stdout, at, failureTail(run)).sort((a, b) => a - b);
 }
 
 /**
@@ -181,61 +144,9 @@ export function renderSurvivor(s: Outcome, where: string): string {
   return `- ${where} ${mutation} in ${fn}`;
 }
 
-/**
- * The sites on the lines each file in `changedByFile` (relative to the group) changed.
- * Mutator takes one `--lines` set for every handed file, so the scan hands the
- * union and only each file's own changed lines are kept.
- */
-export function scanChanged(
-  tool: Tool,
-  place: Place,
-  changedByFile: Map<string, Set<number>>,
-): Site[] {
-  const files = [...changedByFile].filter(([, lines]) => lines.size > 0).map(([f]) => f);
-  const on = (file: string) => changedByFile.get(file) ?? new Set<number>();
-  const lines = [...new Set(files.flatMap((f) => [...on(f)]))].sort((a, b) => a - b);
-  return scanSites(tool, place, files, lines).filter((s) => on(s.file).has(s.line));
-}
-
-function sitesByFile(sites: Site[]): Map<string, Site[]> {
-  const out = new Map<string, Site[]>();
-  for (const site of sites) {
-    const own = out.get(site.file);
-    if (own === undefined) out.set(site.file, [site]);
-    else own.push(site);
-  }
-  return out;
-}
-
-export type FileRun = { file: string; sites: number } & (
-  | { outcomes: Outcome[] }
-  | { failed: string }
-);
-
-/**
- * Runs mutator on the `selected` sites, one call per file: a call takes one test
- * command and one `--lines` set.
- */
-export function runSelected(
-  tool: Tool,
-  place: Place,
-  selected: Site[],
-  coverage: boolean,
-  testCommandOf: (file: string) => string | null,
-  maxWorkers: number | null,
-): FileRun[] {
-  return [...sitesByFile(selected)].map(([file, sites]) => {
-    const lines = [...new Set(sites.map((s) => s.line))].sort((a, b) => a - b);
-    const testCommand = testCommandOf(file);
-    const ran = { file, sites: sites.length };
-    try {
-      const opts = { testCommand, lines, maxWorkers };
-      return { ...ran, outcomes: runMutator(tool, place, [file], coverage, opts) };
-    } catch (err) {
-      rethrowInterrupt(err);
-      return { ...ran, failed: (err as Error).message.trim() };
-    }
-  });
+export interface FileCost {
+  workers: number;
+  rounds: number;
 }
 
 /**
@@ -243,14 +154,14 @@ export function runSelected(
  * fewest of the sites, the cores and an explicit --max-workers; each round runs
  * one mutant per worker.
  */
-function fileCost(sites: number, maxWorkers: number | null, cores: number): FileCost {
+export function fileCost(sites: number, maxWorkers: number | null, cores: number): FileCost {
   const workers = Math.max(1, Math.min(sites, cores, maxWorkers ?? cores));
   return { workers, rounds: Math.ceil(sites / workers) };
 }
 
 /**
- * The mutator commit `runCost`, `mutatorCores` and the overlay check were read at.
- * `runCost` and `mutatorCores` copy one scheduling fact from it: workers per file are
+ * The mutator commit `fileCost`, `mutatorCores` and the overlay check were read at.
+ * `fileCost` and `mutatorCores` copy one scheduling fact from it: workers per file are
  * `worker_count` (workers.py:75, sized by `os.cpu_count()`). The executing skill's
  * Workers bullet restates it.
  * The overlay check (src/lib/metrics/overlay-check.py) builds and runs a worker with
@@ -265,28 +176,4 @@ export const SCHEDULE_READ_AT = "a5a0cb803b66e0cdb8bf471b3b08af701d424a41";
 /** The core count mutator sizes its workers by: Python's `os.cpu_count()`. */
 export function mutatorCores(): number {
   return os.cpus().length;
-}
-
-export interface FileCost {
-  workers: number;
-  rounds: number;
-}
-
-export interface RunCost {
-  /** Per handed file. */
-  files: Map<string, FileCost>;
-  /** Files run one at a time, so the run's rounds are the files' sum. */
-  rounds: number;
-}
-
-/** What running `selected` costs, before coverage skips any line. */
-export function runCost(selected: Site[], maxWorkers: number | null, cores: number): RunCost {
-  const files = new Map<string, FileCost>();
-  let rounds = 0;
-  for (const [file, sites] of sitesByFile(selected)) {
-    const cost = fileCost(sites.length, maxWorkers, cores);
-    files.set(file, cost);
-    rounds += cost.rounds;
-  }
-  return { files, rounds };
 }

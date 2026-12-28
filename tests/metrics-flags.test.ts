@@ -17,18 +17,21 @@ import {
   PKG,
   pmCalls,
   runAudit,
+  runCli,
   runMetrics,
   status,
   tempDir,
   toolSection,
   writeExecutable,
 } from "./metrics-harness.ts";
+import { outline } from "./section.ts";
 
 test("--test-command and --max-workers reach mutator's run, and --max-workers never its scan", () => {
   const repo = fiveSiteRepo();
   const home = mutatorHome();
 
   const run = runMetrics(repo, home, {
+    mutate: "src/a.ts",
     binDir: fakeBin(),
     extra: ["--test-command", "make check", "--max-workers", "3"],
   });
@@ -47,7 +50,7 @@ test("with no command flag the facts state the default test and coverage command
   const repo = fiveSiteRepo();
   const home = mutatorHome();
 
-  const run = runMetrics(repo, home, { binDir: fakeBin() });
+  const run = runMetrics(repo, home, { mutate: "src/a.ts", binDir: fakeBin() });
 
   assert.equal(run.status, 0, run.stderr);
   assert.equal(argAfter(mutatorRuns(home)[0].args, "--test-command"), "npm test");
@@ -63,7 +66,11 @@ test("--coverage-command replaces the coverage plan, run through the shell in th
   const bin = fakeBin();
   const command = "mkdir -p coverage && echo TN: > coverage/lcov.info";
 
-  const run = runMetrics(repo, home, { binDir: bin, extra: ["--coverage-command", command] });
+  const run = runMetrics(repo, home, {
+    mutate: "src/a.ts",
+    binDir: bin,
+    extra: ["--coverage-command", command],
+  });
 
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(pmCalls(bin), []);
@@ -79,6 +86,7 @@ test("a --coverage-command that leaves no lcov.info is a coverage gap", () => {
   const home = mutatorHome();
 
   const run = runMetrics(repo, home, {
+    mutate: "src/a.ts",
     binDir: fakeBin(),
     extra: ["--coverage-command", "true"],
   });
@@ -254,25 +262,6 @@ for (const c of PYTEST_PLUGIN_CASES) {
   });
 }
 
-test("a site the coverage report leaves uncovered is counted as not run", () => {
-  const repo = makeRepo(
-    { "package.json": PKG },
-    {
-      "src/a.ts":
-        "export const a = 1; // mut 1 0 killed\nexport const b = 2; // mut 2 0 uncovered\n",
-    },
-  );
-  const home = mutatorHome();
-
-  const run = runMetrics(repo, home, { binDir: fakeBin() });
-
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(
-    toolSection(run.facts, "mutator"),
-    /Sites on changed lines: 2 · run: 1 · not run \(uncovered\): 1 · not measured: 0 · not selected \(--max-mutants\): 0/,
-  );
-});
-
 function twoPackageRepo(): string {
   return makeRepo(
     {
@@ -286,36 +275,23 @@ function twoPackageRepo(): string {
   );
 }
 
-for (const flag of ["--test-command", "--coverage-command"]) {
-  test(`${flag} with two group dirs in scope and no --only exits naming them and runs nothing`, () => {
-    const repo = twoPackageRepo();
-    const home = mutatorHome();
-    installStub(home, "dryer", DRYER_ALL_PAIRS);
-    const bin = fakeBin();
-
-    const run = runMetrics(repo, home, { binDir: bin, extra: [flag, "make check"] });
-
-    assert.notEqual(run.status, 0);
-    assert.match(run.stderr, /2 are in scope: packages\/x, packages\/y\. Pick one with --only/);
-    assert.deepEqual(calls(home, "mutator"), []);
-    assert.deepEqual(calls(home, "crapper"), []);
-    assert.deepEqual(calls(home, "dryer"), []);
-    assert.deepEqual(pmCalls(bin), []);
-    assert.equal(run.facts, "");
-  });
-}
-
-test("--max-workers needs no --only with two group dirs in scope", () => {
+test("--coverage-command with two group dirs in scope and no --only exits naming them and runs nothing", () => {
   const repo = twoPackageRepo();
   const home = mutatorHome();
+  installStub(home, "dryer", DRYER_ALL_PAIRS);
+  const bin = fakeBin();
 
-  const run = runMetrics(repo, home, { binDir: fakeBin(), extra: ["--max-workers", "2"] });
+  const run = runMetrics(repo, home, {
+    binDir: bin,
+    extra: ["--coverage-command", "make check"],
+  });
 
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(
-    mutatorRuns(home).map((c) => argAfter(c.args, "--max-workers")),
-    ["2", "2"],
-  );
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /2 are in scope: packages\/x, packages\/y\. Pick one with --only/);
+  assert.deepEqual(calls(home, "crapper"), []);
+  assert.deepEqual(calls(home, "dryer"), []);
+  assert.deepEqual(pmCalls(bin), []);
+  assert.equal(run.facts, "");
 });
 
 test("--only <dir> limits the run to the groups at that dir", () => {
@@ -324,6 +300,7 @@ test("--only <dir> limits the run to the groups at that dir", () => {
   const bin = fakeBin();
 
   const run = runMetrics(repo, home, {
+    mutate: "packages/x/src/x.ts",
     binDir: bin,
     extra: ["--only", "packages/x", "--test-command", "make check"],
   });
@@ -341,7 +318,7 @@ test("--only <dir> limits the run to the groups at that dir", () => {
   assert.doesNotMatch(run.facts, /packages\/y/);
 });
 
-test("--only . with a command flag covers every group at the root, one per language", () => {
+test("--only . with --coverage-command covers every group at the root, one per language", () => {
   const repo = makeRepo(
     { "package.json": PKG, "pyproject.toml": "[project]\nname = 'p'\n" },
     {
@@ -352,24 +329,52 @@ test("--only . with a command flag covers every group at the root, one per langu
   const home = mutatorHome();
 
   const run = runMetrics(repo, home, {
+    mutate: "src/p.py",
     binDir: fakeBin(),
     extra: ["--only", ".", "--test-command", "make check", "--coverage-command", "true"],
   });
 
   assert.equal(run.status, 0, run.stderr);
-  const runs = mutatorRuns(home).map((c) => [c.args.at(-1), argAfter(c.args, "--test-command")]);
-  assert.deepEqual(runs.sort(), [
-    ["src/a.ts", "make check"],
-    ["src/p.py", "make check"],
-  ]);
+  const groups = outline(toolSection(run.facts, "crapper")).filter((l) => l.level === 3);
+  assert.deepEqual(
+    groups.map((l) => l.title.split(" — ")[0]),
+    ["(repo root)", "(repo root)"],
+    run.facts,
+  );
+  assert.deepEqual(
+    mutatorRuns(home).map((c) => c.args.at(-1)),
+    ["src/p.py"],
+  );
 });
+
+for (const [args, message] of [
+  [["--audit", "--base", "main", "--out", "out"], "metrics --audit takes no --base."],
+  [["--audit"], "metrics requires --out <file|dir>."],
+  [
+    ["--base", "main", "--run-tests", "--out", "facts.md"],
+    "--run-tests applies only to metrics --audit.",
+  ],
+  [["--out", "facts.md"], "metrics requires --base <ref> (or --audit)."],
+  [["--base", "main"], "metrics requires --out <file|dir>."],
+] as [string[], string][])
+  test(`metrics ${args.join(" ")} is refused and runs nothing`, () => {
+    const repo = collisionRepo();
+    const home = mutatorHome();
+    const bin = fakeBin();
+
+    const res = runCli(repo, home, bin, args);
+
+    assert.notEqual(res.status, 0, res.stdout);
+    assert.ok(res.stderr.includes(message), res.stderr);
+    assert.deepEqual([calls(home, "mutator"), pmCalls(bin)], [[], []]);
+  });
 
 test("unit-only flags are refused with --audit, and --plan with --out", () => {
   const repo = collisionRepo();
   const home = mutatorHome();
-  const audit = runAudit(repo, home, fakeBin(), ["--max-mutants", "2"]);
+  const audit = runAudit(repo, home, fakeBin(), ["--mutate", "src/a.ts"]);
   assert.notEqual(audit.status, 0);
-  assert.match(audit.stderr, /--max-mutants applies only to metrics --base/);
+  assert.match(audit.stderr, /--mutate applies only to metrics --base/);
 
   const plan = runMetrics(repo, home, { binDir: fakeBin(), extra: ["--plan"] });
   assert.notEqual(plan.status, 0);

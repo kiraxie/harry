@@ -70,7 +70,7 @@ for (const kind of ["untracked", "tracked", "tracked, with an uncommitted edit,"
     installStub(home, "mutator", MUTATOR_FROM_MARKERS);
     const before = status(repo);
 
-    const run = runMetrics(repo, home, { binDir: fakeBin() });
+    const run = runMetrics(repo, home, { mutate: "src/m.ts", binDir: fakeBin() });
 
     assert.equal(run.status, 0, run.stderr);
     assert.equal(lastLine(run.facts), "Exit: 0");
@@ -125,7 +125,7 @@ test("a tool failure, a bad exit or unparsable output, is recorded with its comm
   });
   installStub(home, "mutator", MUTATOR_FROM_MARKERS);
 
-  const run = runMetrics(repo, home, { binDir: fakeBin() });
+  const run = runMetrics(repo, home, { mutate: "src/m.ts", binDir: fakeBin() });
 
   assert.equal(run.status, 0, run.stderr);
   const dryer = toolSection(run.facts, "dryer");
@@ -153,7 +153,7 @@ for (const [installed, install] of TOOL_SETS)
     const home = tempDir("harry-metrics-home-");
     install(home);
 
-    const run = runMetrics(repo, home, { binDir: fakeBin() });
+    const run = runMetrics(repo, home, { mutate: "src/a.ts", binDir: fakeBin() });
 
     assert.equal(run.status, 1, run.facts);
     assert.equal(run.facts, "");
@@ -377,7 +377,7 @@ test("an interrupted run still names the files it left changed", () => {
   assert.match(run.stderr, /stray\.txt/);
 });
 
-test("an interrupt during one group's mutator run exits 128+signal and starts no later group's", () => {
+test("an interrupt during mutator's run exits 128+signal with the checkout restored", () => {
   const repo = makeRepo(
     {
       "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
@@ -392,7 +392,11 @@ test("an interrupt during one group's mutator run exits 128+signal and starts no
   const home = mutatorHome();
   const before = status(repo);
 
-  const run = runMetrics(repo, home, { binDir: fakeBin(), detached: true });
+  const run = runMetrics(repo, home, {
+    mutate: "packages/x/src/x.ts",
+    binDir: fakeBin(),
+    detached: true,
+  });
 
   assert.equal(run.status, 130, `signal ${run.signal}\n${run.stderr}`);
   assert.match(run.stderr, /interrupted/i);
@@ -412,7 +416,7 @@ test("a stdlib-named file at a Python group root shadows no tool", () => {
   installCrapper(home);
   installStub(home, "mutator", MUTATOR_FROM_MARKERS);
 
-  const run = runMetrics(repo, home, { binDir: fakeBin() });
+  const run = runMetrics(repo, home, { mutate: "src/p.py", binDir: fakeBin() });
 
   assert.equal(run.status, 0, run.stderr);
   assert.doesNotMatch(run.facts, /failed|shadowed/, run.facts);
@@ -438,7 +442,7 @@ test("every tool start runs in its own fresh empty dir outside the checkout, gon
   installCrapper(home);
   installStub(home, "mutator", MUTATOR_FROM_MARKERS);
 
-  const run = runMetrics(repo, home, { binDir: fakeBin() });
+  const run = runMetrics(repo, home, { mutate: "src/p.py", binDir: fakeBin() });
 
   assert.equal(run.status, 0, run.stderr);
   const launcher = ["dryer", "crapper", "mutator"].flatMap((t) => calls(home, t));
@@ -488,12 +492,14 @@ for (const mode of ["unit", "audit --run-tests"] as const) {
     installStub(home, "mutator", `${RECORDS_VISIBLE_LCOV}\n${MUTATOR_FROM_MARKERS}`);
     const before = status(repo);
 
-    const run =
+    const runs =
       mode === "unit"
-        ? runMetrics(repo, home, { binDir: fakeBin() })
-        : runAudit(repo, home, fakeBin(), ["--run-tests"]);
+        ? ["src/index.ts", "packages/x/src/index.ts"].map((mutate) =>
+            runMetrics(repo, home, { mutate, binDir: fakeBin() }),
+          )
+        : [runAudit(repo, home, fakeBin(), ["--run-tests"])];
 
-    assert.equal(run.status, 0, run.stderr);
+    for (const run of runs) assert.equal(run.status, 0, run.stderr);
     const seen = (tool: string) =>
       readFileSync(path.join(home, `.claude/harry/tools/${tool}/seen.jsonl`), "utf8")
         .trim()
@@ -598,7 +604,7 @@ test("a move-aside dir an earlier killed run left is as it was after the next ru
   installStub(home, "mutator", MUTATOR_FROM_MARKERS);
   const before = status(repo);
 
-  const run = runMetrics(repo, home, { binDir: fakeBin() });
+  const run = runMetrics(repo, home, { mutate: "packages/x/src/index.ts", binDir: fakeBin() });
 
   assert.equal(run.status, 0, `${run.stderr}\n${run.facts}`);
   assert.equal(status(repo), before);
@@ -621,6 +627,7 @@ for (const ending of ["completes", "is interrupted"] as const) {
     const run = runMetrics(repo, home, {
       binDir: fakeBin(),
       detached: true,
+      mutate: "packages/x/src/x.ts",
       extra: [
         "--only",
         "packages/x",

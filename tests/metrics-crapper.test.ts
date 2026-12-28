@@ -20,6 +20,7 @@ import {
   mutatorRuns,
   PKG,
   pmCalls,
+  runAudit,
   runMetrics,
   runPlan,
   scorerCalls,
@@ -29,6 +30,7 @@ import {
   write,
   writeExecutable,
 } from "./metrics-harness.ts";
+import { outline } from "./section.ts";
 
 const installsPins = (tool: string) =>
   `\`~/.claude/harry/tools/${tool}/.venv/bin/python -m pip install tree-sitter==0.26.1 tree-sitter-language-pack==1.25.2\``;
@@ -62,7 +64,7 @@ test("with no tool installed, every tool is reported not installed and the check
   const home = tempDir("harry-metrics-home-");
   const before = status(repo);
 
-  const run = runMetrics(repo, home);
+  const run = runMetrics(repo, home, { mutate: "src/b.ts" });
 
   assert.equal(run.status, 0, run.stderr);
   for (const tool of ["dryer", "crapper", "mutator"]) {
@@ -100,7 +102,7 @@ test("a tool with no venv Python is reported not installed: its launcher never r
   }
   const bin = fakeBin();
 
-  const run = runMetrics(repo, home, { binDir: bin });
+  const run = runMetrics(repo, home, { mutate: "src/a.ts", binDir: bin });
 
   assert.equal(run.status, 0, run.stderr);
   for (const tool of tools) {
@@ -132,7 +134,7 @@ test("a tool whose venv Python is not executable is not installed, while a built
   chmodSync(path.join(home, ".claude", "harry", "tools", "mutator", ".venv/bin/python"), 0o644);
   const bin = fakeBin();
 
-  const run = runMetrics(repo, home, { binDir: bin });
+  const run = runMetrics(repo, home, { mutate: "src/b.ts", binDir: bin });
 
   assert.equal(run.status, 0, run.stderr);
   assert.ok(toolSection(run.facts, "dryer").startsWith(` (${dryerCommit.slice(0, 7)})`));
@@ -157,7 +159,7 @@ test("a tool whose venv lacks its package is reported not installed, naming sync
   }
   const bin = fakeBin();
 
-  const run = runMetrics(repo, home, { binDir: bin });
+  const run = runMetrics(repo, home, { mutate: "src/a.ts", binDir: bin });
 
   assert.equal(run.status, 0, run.stderr);
   for (const tool of tools) {
@@ -184,7 +186,7 @@ test("--plan reports mutator not installed when its venv lacks the mutator packa
     recursive: true,
   });
 
-  const res = runPlan(repo, home, fakeBin());
+  const res = runPlan(repo, home, fakeBin(), ["--mutate", "src/a.ts"]);
 
   assert.equal(res.status, 0, res.stderr);
   assert.match(
@@ -194,7 +196,7 @@ test("--plan reports mutator not installed when its venv lacks the mutator packa
   );
   assert.match(
     res.stdout.trimEnd().split("\n").at(-1) ?? "",
-    /^Estimate: none \(mutator not installed \(venv at .* lacks the mutator package; .*\)\)$/,
+    /^Estimate: 0 coverage runs$/,
     res.stdout,
   );
   assert.deepEqual(mutatorRuns(home), []);
@@ -350,7 +352,7 @@ test("in a pnpm repo, coverage runs in each nearest package.json dir and mutator
   installStub(home, "mutator", MUTATOR_FROM_MARKERS);
   const bin = fakeBin();
 
-  const run = runMetrics(repo, home, { binDir: bin });
+  const run = runMetrics(repo, home, { mutate: "packages/x/src/x.ts", binDir: bin });
 
   assert.equal(run.status, 0, run.stderr);
   const px = path.join(repo, "packages/x");
@@ -373,13 +375,10 @@ test("in a pnpm repo, coverage runs in each nearest package.json dir and mutator
     argAfter(c.args, "--test-command"),
     c.args.at(-1),
   ]);
-  assert.deepEqual(mut, [
-    [repo, "cd 'packages/x' && pnpm test", "packages/x/src/x.ts"],
-    [repo, "cd 'packages/y' && pnpm test", "packages/y/src/y.ts"],
-  ]);
+  assert.deepEqual(mut, [[repo, "cd 'packages/x' && pnpm test", "packages/x/src/x.ts"]]);
 });
 
-test("mutator lists surviving mutants in changed files with file:line and the mutation", () => {
+test("mutator lists surviving mutants with file:line and the mutation", () => {
   const repo = makeRepo(
     { "package.json": PKG },
     {
@@ -396,7 +395,7 @@ test("mutator lists surviving mutants in changed files with file:line and the mu
   installCrapper(home);
   installStub(home, "mutator", MUTATOR_FROM_MARKERS);
 
-  const run = runMetrics(repo, home, { binDir: fakeBin() });
+  const run = runMetrics(repo, home, { mutate: "src/m.ts", binDir: fakeBin() });
 
   assert.equal(run.status, 0, run.stderr);
   const mutator = toolSection(run.facts, "mutator");
@@ -559,7 +558,7 @@ test("a tool failure keeps stderr's tail beside a long stdout's", () => {
   assert.match(tail, /site 20$/);
 });
 
-test("a tracked symlink is not handed to mutator's scan", () => {
+test("a tracked symlink has no sites and is not handed to mutator's scan", () => {
   const repo = makeRepo(
     { "package.json": PKG },
     { "src/a.ts": "export const a = 1; // mut 1 0 killed\n" },
@@ -568,17 +567,51 @@ test("a tracked symlink is not handed to mutator's scan", () => {
   commitAll(repo, "link");
   const home = mutatorHome();
 
-  const plan = runPlan(repo, home, fakeBin());
+  const plan = runPlan(repo, home, fakeBin(), ["--mutate", "src/link.ts"]);
 
   assert.equal(plan.status, 0, plan.stderr);
-  const scans = calls(home, "mutator").filter((c) => c.args.includes("--scan"));
-  assert.ok(scans.length > 0);
-  for (const scan of scans) assert.ok(!scan.args.includes("src/link.ts"), scan.args.join(" "));
+  assert.deepEqual(calls(home, "mutator"), []);
   assert.match(
     plan.stdout,
-    /^ {2}- src\/a\.ts: 1 on changed lines, 1 worker, 1 round, 3 check runs$/m,
+    /^- src\/link\.ts: 0 on changed lines, 0 workers, 0 rounds, 0 check runs$/m,
     plan.stdout,
   );
+});
+
+/** Dirs whose code-unit order is not their locale order, `app` a prefix of `app-web`. */
+const MIXED_DIRS = ["api", "app", "app-web", "Web"];
+
+test("groups list in code-unit order of their files, mixed-case and prefix-named dirs included", () => {
+  const files = (name: string, text: string) =>
+    Object.fromEntries(MIXED_DIRS.map((d) => [`${d}/${name}`, text]));
+  const repo = makeRepo(files("package.json", PKG), files("src/m.ts", "// crap m 2 1\n"));
+  const home = tempDir("harry-metrics-home-");
+  installCrapper(home);
+
+  const run = runMetrics(repo, home, { binDir: fakeBin() });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(
+    outline(toolSection(run.facts, "crapper"))
+      .filter((l) => l.level === 3 && !l.fenced)
+      .map((l) => l.title.split(" ")[0]),
+    ["Web", "api", "app-web", "app"],
+    run.facts,
+  );
+});
+
+test("the audit lists survivors by path in code-unit order", () => {
+  const site = (n: string) => `export const ${n} = 1; // mut 1 0 survived\n`;
+  const repo = makeRepo(
+    { "package.json": PKG },
+    { "src/api.ts": site("a"), "src/Button.ts": site("b") },
+  );
+
+  const run = runAudit(repo, mutatorHome(), fakeBin(), ["--run-tests"]);
+
+  assert.equal(run.status, 0, run.stderr);
+  const facts = readFileSync(path.join(run.out, "metrics.md"), "utf8");
+  assert.match(toolSection(facts, "mutator"), /^- src\/Button\.ts:1 .*\n- src\/api\.ts:1 /m, facts);
 });
 
 for (const [name, configDir] of [

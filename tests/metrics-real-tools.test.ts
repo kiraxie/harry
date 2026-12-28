@@ -798,6 +798,7 @@ test("sum", () => assert.equal(sum(1, 2), 3));
   const home = realMutatorHome();
 
   const run = runMetrics(repo, home, {
+    mutate: "src/x.mjs",
     extra: ["--test-command", "sh t.sh", "--max-workers", "1"],
     env: { ...GRAMMAR_HOME, RUN_LOG: log, NODE_TEST_CONTEXT: undefined },
   });
@@ -847,6 +848,7 @@ test("sum", () => assert.equal(sum(1, 2), 3));
   for (const file of own) write(repo, file, `# ${file}\n*\n`);
 
   const run = runMetrics(repo, realMutatorHome(), {
+    mutate: "src/x.mjs",
     extra: ["--test-command", "sh t.sh", "--max-workers", "1"],
     env: { ...GRAMMAR_HOME, LOGS: logs, NODE_TEST_CONTEXT: undefined },
   });
@@ -874,7 +876,7 @@ test("a run with the real overlay check leaves git status and target/ as they we
   const before = status(repo);
 
   // The fake npm passes every run, the canary's included: nothing sees the file.
-  const run = runMetrics(repo, home, { binDir: fakeBin() });
+  const run = runMetrics(repo, home, { mutate: "src/a.ts", binDir: fakeBin() });
 
   assert.equal(run.status, 0, run.stderr);
   assert.match(
@@ -928,7 +930,9 @@ for (const form of GROUP_ON_PYTHONPATH) {
     const home = mutatorHome();
     const before = status(repo);
 
-    const res = runPlan(repo, home, fakeBin(), [], { PYTHONPATH: form.entry(repo) });
+    const res = runPlan(repo, home, fakeBin(), ["--mutate", "src/p.py"], {
+      PYTHONPATH: form.entry(repo),
+    });
 
     assert.equal(res.status, 0, res.stderr);
     assert.equal(
@@ -1029,7 +1033,11 @@ test("nothing is written under target/mutator-backup, which mutator copies back 
   installStub(home, "mutator", MUTATOR_RECORDING_BACKUPS);
   const log = path.join(tempDir("harry-metrics-backups-"), "backups.log");
 
-  const run = runMetrics(repo, home, { binDir: fakeBin(), env: { BACKUP_LOG: log } });
+  const run = runMetrics(repo, home, {
+    mutate: "src/index.ts",
+    binDir: fakeBin(),
+    env: { BACKUP_LOG: log },
+  });
 
   assert.equal(run.status, 0, run.stderr);
   assert.match(readFileSync(log, "utf8"), /^(ran:\n)+$/, "files under target/mutator-backup/");
@@ -1057,6 +1065,7 @@ test("while mutator runs a nested Python group's tests, a project synced by init
   const log = path.join(tempDir("harry-metrics-status-"), "status.log");
 
   const run = runMetrics(repo, home, {
+    mutate: "packages/api/src/p.py",
     binDir: fakeBin(),
     env: { PYTHONPATH: coverageStandIn(), STATUS_LOG: log },
   });
@@ -1086,7 +1095,11 @@ test("while a package group's mutator runs beside a root group, a project synced
   installStub(home, "mutator", MUTATOR_RECORDING_STATUS);
   const log = path.join(tempDir("harry-metrics-status-"), "status.log");
 
-  const run = runMetrics(repo, home, { binDir: fakeBin(), env: { STATUS_LOG: log } });
+  const run = runMetrics(repo, home, {
+    mutate: "packages/x/src/index.ts",
+    binDir: fakeBin(),
+    env: { STATUS_LOG: log },
+  });
 
   assert.equal(run.status, 0, run.stderr);
   assert.ok(existsSync(log), `mutator ran no mutants\n${run.facts}`);
@@ -1189,6 +1202,7 @@ test("--only a package measures its sites when the package's test reads a repo-l
     "mkdir -p coverage && printf 'SF:src/a.js\\nDA:1,1\\nDA:2,1\\nend_of_record\\n' > coverage/lcov.info";
 
   const run = runMetrics(repo, home, {
+    mutate: "pkg/src/a.js",
     extra: [
       "--only",
       "pkg",
@@ -1253,7 +1267,7 @@ for (const marker of ["setup.cfg", "setup.py"] as const) {
     const repo = editablePythonPackage(marker);
     const before = status(repo);
 
-    const run = runMetrics(repo, realMutatorHome());
+    const run = runMetrics(repo, realMutatorHome(), { mutate: "pkg/src/mypkg/mod.py" });
 
     assert.equal(run.status, 0, run.stderr);
     const mutator = toolSection(run.facts, "mutator");
@@ -1271,6 +1285,7 @@ test("a Python package under an editable install has its mutant killed with a --
   const before = status(repo);
 
   const run = runMetrics(repo, realMutatorHome(), {
+    mutate: "pkg/src/mypkg/mod.py",
     extra: [
       "--only",
       "pkg",

@@ -14,8 +14,8 @@ Working rules for this repo. How the code works is in the code, `--help` and the
 - `review` and `ask` stay read-only, and `metrics` never installs a package.
 - Nothing under `scripts/` imports `src/`. A script that ships to consumers is `.mjs`
   typed with JSDoc; a maintainer-only one is `.mts`.
-- Metrics: the test command is pinned, `pnpm run test:mutation`; leave the coverage command
-  at its default. A mutant only a test excluded there kills reads as a survivor.
+- Metrics: the test command, which only a mutator run takes, is pinned,
+  `pnpm run test:mutation`; leave the coverage command at its default. A mutant only a test excluded there kills reads as a survivor.
 - A copy of the repo comes from `node .claude/scripts/scratch-clone.mts create <name>
   [--ref <commit>]`, and commands run in it with `… run <name> -- <command>`; never build
   one by hand or under `/tmp`. A clone holds the commit, not uncommitted changes. Put both

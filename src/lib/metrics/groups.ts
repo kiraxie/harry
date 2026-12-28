@@ -74,7 +74,7 @@ export function groupFiles(root: string, files: string[]): Group[] {
     group.files.push(groupPath({ dir }, rel));
     groups.set(key, group);
   }
-  // By each group's path prefix, so groups list in the order the cap reaches their files.
+  // By each group's path prefix, so groups list in the order of their files.
   return [...groups.values()].sort((a, b) => byPath(repoPath(a, ""), repoPath(b, "")));
 }
 

@@ -51,7 +51,7 @@ test("every tool and coverage command metrics starts has pnpm's install-before-r
 
   const bin = fakeBin();
 
-  const run = runMetrics(repo, home, { binDir: bin, env: INSTALL_FIRST });
+  const run = runMetrics(repo, home, { mutate: "src/a.ts", binDir: bin, env: INSTALL_FIRST });
 
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(
@@ -90,6 +90,7 @@ test("the test command in a worker the real mutator builds has pnpm's install-be
   );
 
   const run = runMetrics(repo, home, {
+    mutate: "src/a.mjs",
     binDir: bin,
     env: INSTALL_FIRST,
     extra: ["--coverage-command", "true"],
@@ -139,19 +140,26 @@ test("a package with no test script is measured from the nearest ancestor that h
       ["pnpm", "run coverage", at("libs")],
     ],
   );
-  assert.deepEqual(
-    mutatorRuns(home).map((c) => [
-      argAfter(c.args, "--root"),
-      argAfter(c.args, "--test-command"),
-      c.args.at(-1),
-    ]),
-    [
-      [repo, "pnpm test", "apps/web/src/web.ts"],
-      [repo, "cd 'apps/own' && pnpm test", "apps/own/src/own.ts"],
-      [repo, "cd 'libs' && pnpm test", "libs/broken/src/broken.ts"],
-      [repo, "cd 'libs' && pnpm test", "libs/core/src/core.ts"],
-    ],
-  );
+  const commands = {
+    "apps/web/src/web.ts": "pnpm test",
+    "apps/own/src/own.ts": "cd 'apps/own' && pnpm test",
+    "libs/broken/src/broken.ts": "cd 'libs' && pnpm test",
+    "libs/core/src/core.ts": "cd 'libs' && pnpm test",
+  };
+  for (const [file, command] of Object.entries(commands)) {
+    const own = tempDir("harry-metrics-home-");
+    installStub(own, "mutator", MUTATOR_FROM_MARKERS);
+    const mutated = runMetrics(repo, own, { mutate: file, binDir: fakeBin() });
+    assert.equal(mutated.status, 0, mutated.stderr);
+    assert.deepEqual(
+      mutatorRuns(own).map((c) => [
+        argAfter(c.args, "--root"),
+        argAfter(c.args, "--test-command"),
+        c.args.at(-1),
+      ]),
+      [[repo, command, file]],
+    );
+  }
 });
 
 /** Crapper names a module by its path after `src/`, so both files here are its `index`. */
@@ -349,29 +357,20 @@ function untestableRepo(): string {
   );
 }
 
-test("with no test script to run, every changed file is listed not measured, and no mutant or check runs", () => {
+test("with no test script to run, the file is listed not measured, and no mutant or check runs", () => {
   const repo = untestableRepo();
   const home = mutatorHome();
   const bin = fakeBin();
 
-  const run = runMetrics(repo, home, { binDir: bin });
+  const run = runMetrics(repo, home, { mutate: "packages/x/src/b.ts", binDir: bin });
 
   assert.equal(run.status, 0, run.stderr);
   const facts = toolSection(run.facts, "mutator");
   const reason = "not measured: package\\.json has no test script";
-  assert.match(
-    facts,
-    new RegExp(
-      `^Not measured:\\n- packages/x/src/a\\.ts: ${reason}\\n- packages/x/src/b\\.ts: ${reason}$`,
-      "m",
-    ),
-  );
+  assert.match(facts, new RegExp(`^Not measured:\\n- packages/x/src/b\\.ts: ${reason}$`, "m"));
   assert.match(facts, /^Test command: none · /m);
-  assert.match(
-    facts,
-    /^Sites on changed lines: 3 · run: 0 · .* · not measured: 3 · not selected \(--max-mutants\): 0$/m,
-  );
-  assert.match(run.facts, /^Tools: .* · mutator ran \(files not measured: 2\)$/m);
+  assert.match(facts, /^Sites on changed lines: 2 · run: 0 · .* · not measured: 2$/m);
+  assert.match(run.facts, /^Tools: .* · mutator ran \(files not measured: 1\)$/m);
   assert.deepEqual(overlayChecks(home), []);
   assert.deepEqual(mutatorRuns(home), []);
   assert.deepEqual(
@@ -387,7 +386,7 @@ test("a group whose mutants do not run never claims that a line was run", () => 
     { "src/a.ts": "export const a = 1; // mut 1 0 killed\n" },
   );
 
-  const run = runMetrics(repo, mutatorHome(), { binDir: fakeBin() });
+  const run = runMetrics(repo, mutatorHome(), { mutate: "src/a.ts", binDir: fakeBin() });
 
   assert.equal(run.status, 0, run.stderr);
   const root = headingSection(
@@ -402,6 +401,7 @@ test("--test-command runs the mutants of a package with no test script", () => {
   const home = mutatorHome();
 
   const run = runMetrics(untestableRepo(), home, {
+    mutate: "packages/x/src/a.ts",
     binDir: fakeBin(),
     extra: ["--test-command", "make test"],
   });
@@ -409,10 +409,7 @@ test("--test-command runs the mutants of a package with no test script", () => {
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(
     mutatorRuns(home).map((c) => [argAfter(c.args, "--test-command"), c.args.at(-1)]),
-    [
-      ["cd 'packages/x' && make test", "packages/x/src/a.ts"],
-      ["cd 'packages/x' && make test", "packages/x/src/b.ts"],
-    ],
+    [["cd 'packages/x' && make test", "packages/x/src/a.ts"]],
   );
 });
 
@@ -420,13 +417,18 @@ test("--plan counts no round and no check run for a package with no test script,
   const repo = untestableRepo();
   const home = mutatorHome();
 
-  const own = runPlan(repo, home, fakeBin(), ["--max-mutants", "1"]);
-  const given = runPlan(repo, home, fakeBin(), ["--test-command", "make test"]);
+  const own = runPlan(repo, home, fakeBin(), ["--mutate", "packages/x/src/b.ts"]);
+  const given = runPlan(repo, home, fakeBin(), [
+    "--mutate",
+    "packages/x/src/b.ts",
+    "--test-command",
+    "make test",
+  ]);
 
   assert.equal(own.status, 0, own.stderr);
   assert.match(
     own.stdout,
-    /^- packages\/x \(node\): 3 on changed lines, 0 selected \(--max-mutants 1\), 0 rounds, 0 check runs, not measured: package\.json has no test script$/m,
+    /^- packages\/x\/src\/b\.ts: 2 on changed lines, 0 workers, 0 rounds, 0 check runs, not measured: package\.json has no test script$/m,
   );
   assert.equal(
     lastLine(own.stdout),
@@ -435,7 +437,7 @@ test("--plan counts no round and no check run for a package with no test script,
   assert.equal(given.status, 0, given.stderr);
   assert.equal(
     lastLine(given.stdout),
-    "Estimate: 1 coverage run + 2 baselines + 8 test-command rounds (2 for mutants, 6 for overlay checks)",
+    "Estimate: 1 coverage run + 1 baseline + 4 test-command rounds (1 for mutants, 3 for overlay checks)",
   );
 });
 

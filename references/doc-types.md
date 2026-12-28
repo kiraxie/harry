@@ -108,6 +108,9 @@ open), the probe
 lines `AC-<n>: probe at …` and `AC-<n>: no probe ran: …` (handed to the review beside
 their AC, whose spec verdict reads them), the `metrics failed` lines (a metrics run held
 for the user, and the ruling on it; resuming stops on one not yet ruled), the
+`mutator declined at` and `mutator accepted at` lines (no mutator run is suggested again
+in the unit; after an accepted one with no `fix wave:` line, resuming starts or waits for
+its run, and the wave's re-review is still owed), the
 `metrics started` line (a run with no outcome line after it is classified by what it
 left before anything else runs), the lines that say where an unfinished review stands
 at HEAD — `suite at`, `metrics at`, `review report` and `review: one lane ran`

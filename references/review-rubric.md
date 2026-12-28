@@ -234,14 +234,27 @@ never Critical. In a fresh review, acknowledge what was done well before listing
   mutator's worker does not link, such as a build output or a `.venv`). The line for a file
   under `Not measured:` names the cause its output shows; a cause in the test command, the
   environment it sets or how it calls its runner is a finding.
-  A tool marked not installed, skipped or failed is not a hit. The numbers are evidence
+  A tool marked not installed, outdated, not requested, skipped or failed is not a hit. The numbers are evidence
   for a judgment, not a merge gate.
+- **Break high-risk changes by hand.** A line that tests run is not a line they check. Pick
+  a few changes, about five at most, where a break would cost the most — a red line
+  (HARRY.md **Tiers**), the condition an AC turns on, a boundary, an error path — and make
+  one small break in each: an operator, a returned value, a dropped call. Run only the
+  tests that cover the change, in a throwaway copy of the commit, never in the checkout,
+  and see them pass there before the first break: a copy with no dependencies installed
+  fails every test, and each mutant would read as killed.
+  Each mutant is one line in the report's `### Hand mutants` section. A survivor the
+  typecheck rejects, or that no input can tell from the original, is not a gap; any other
+  is a finding: a missing test, naming the mutant. No change worth breaking (prose, a
+  rename, code with no test to run), or a reviewer that can run no test → one line there
+  saying why none was tried.
 - **A review beside a metrics run reads only.** A review told that metrics is running in
   the checkout runs no test there and edits no file there, a mutant replayed by hand
   included: the run would read either as a change it left behind. Its first report, in the
   **Output** form, holds the findings reading reaches, and after Issues a
   `### Checks not run` section: one line per check held back and what it would settle, or
-  `none`. An AC whose verdict waits on a held check is `partial`, naming that check. Once
+  `none`; the breaks it means to make by hand are held checks too, each named with its
+  `file:line`. An AC whose verdict waits on a held check is `partial`, naming that check. Once
   it is handed the metrics facts file and told the checkout is free, it runs the held
   checks — one that edits a file runs in a throwaway copy of the commit, never in the
   checkout (the read-only rule at the top of this file) — answers the facts as the
@@ -263,6 +276,9 @@ never Critical. In a fresh review, acknowledge what was done well before listing
 #### Important (should fix)
 #### Minor (nice to have — routed as **Severity** says)
 [each, numbered 1, 2, 3 … straight across all three severities, so a finding is cited by its number: file:line · what's wrong · why it matters · structural fix · short-term fix, only when the structural one is not simple. A number holds inside one report only, except the handed numbers a re-review carries; a finding's identity is where it is plus what is wrong]
+
+### Hand mutants
+[one line each: file:line · the break · the tests run · killed by <test> | survived, finding <n> | survived, not a gap: <why>; `held back` for one waiting in Checks not run; or one line: none tried, and why]
 
 ### Assessment
 Spec (one line per AC): AC-1 pass / fail / partial / superseded by AC-<m> · evidence read

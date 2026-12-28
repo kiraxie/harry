@@ -89,6 +89,8 @@ export interface Run {
 }
 
 export interface RunOptions {
+  /** The changed file `--mutate` names. */
+  mutate?: string;
   extra?: string[];
   binDir?: string;
   env?: Record<string, string | undefined>;
@@ -114,7 +116,16 @@ export function runMetrics(repo: string, home: string, opts: RunOptions = {}): R
   };
   const res = spawnSync(
     process.execPath,
-    [CLI, "metrics", "--base", "main", "--out", out, ...(opts.extra ?? [])],
+    [
+      CLI,
+      "metrics",
+      "--base",
+      "main",
+      "--out",
+      out,
+      ...(opts.mutate === undefined ? [] : ["--mutate", opts.mutate]),
+      ...(opts.extra ?? []),
+    ],
     options,
   );
   return {
@@ -524,8 +535,18 @@ export function runPlan(
   extra: string[] = [],
   env: Record<string, string> = {},
 ) {
-  const args = ["--import", THREE_CORES, CLI, "metrics", "--base", "main", "--plan", ...extra];
-  return spawnSync(process.execPath, args, {
+  return runCli(repo, home, binDir, ["--base", "main", "--plan", ...extra], env);
+}
+
+/** `companion metrics` with `args` as given, on three cores. */
+export function runCli(
+  repo: string,
+  home: string,
+  binDir: string,
+  args: string[],
+  env: Record<string, string> = {},
+) {
+  return spawnSync(process.execPath, ["--import", THREE_CORES, CLI, "metrics", ...args], {
     cwd: repo,
     encoding: "utf8",
     env: {

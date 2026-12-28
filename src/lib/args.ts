@@ -52,7 +52,7 @@ export const KNOWN_FLAGS: Record<string, ReadonlySet<string>> = {
     "test-command",
     "coverage-command",
     "max-workers",
-    "max-mutants",
+    "mutate",
   ]),
   store: new Set(),
   "item-rows": new Set(),

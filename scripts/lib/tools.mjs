@@ -14,7 +14,7 @@ import { isExecutableFile, resolveOnPath } from "./path-search.mjs";
  * @typedef {{ dist: string; version: string }} PinnedDist
  * @typedef {{ name: string; dist: string; url: string; commit: string; requires: PinnedDist[] }} PinnedTool
  */
-/** @typedef {{ kind: "launcher" | "python" | "package"; path: string } | { kind: "dependency"; path: string; lacks: PinnedDist }} NotReady */
+/** @typedef {{ kind: "launcher" | "python" | "package"; path: string } | { kind: "dependency"; path: string; lacks: PinnedDist } | { kind: "outdated"; path: string; lacks: PinnedDist; found: string }} NotReady */
 /** @typedef {"cloned" | "moved" | "current" | "local changes" | "failed"} ToolOutcome */
 /** @typedef {{ name: string; outcome: ToolOutcome; detail: string }} ToolResult */
 
@@ -136,12 +136,31 @@ function buildReadiness(clone, tool) {
 export function toolReadiness(clone, tool) {
   const notBuilt = buildReadiness(clone, tool);
   if (notBuilt) return notBuilt;
+  const path = venvDir(clone);
   const dists = venvDists(clone);
-  const lacks = tool.requires.find(
-    ({ dist, version }) =>
-      !dists.some((d) => d.name === normalizeDist(dist) && d.version === version),
-  );
-  return lacks ? { kind: "dependency", path: venvDir(clone), lacks } : null;
+  const pins = tool.requires.map((lacks) => ({
+    lacks,
+    versions: dists.filter((d) => d.name === normalizeDist(lacks.dist)).map((d) => d.version),
+  }));
+  const absent = pins.find(({ versions }) => versions.length === 0);
+  if (absent) return { kind: "dependency", path, lacks: absent.lacks };
+  const other = pins.find(({ lacks, versions }) => !versions.includes(lacks.version));
+  return other
+    ? { kind: "outdated", path, lacks: other.lacks, found: other.versions.join(", ") }
+    : null;
+}
+
+/**
+ * The installed tools whose venv holds a pinned dependency at another version.
+ * @returns {{ name: string; dist: string; found: string; needs: string }[]}
+ */
+export function outdatedTools() {
+  return PINNED_TOOLS.flatMap((tool) => {
+    const notReady = toolReadiness(toolClone(tool.name), tool);
+    if (notReady?.kind !== "outdated") return [];
+    const { dist, version } = notReady.lacks;
+    return [{ name: tool.name, dist, found: notReady.found, needs: version }];
+  });
 }
 
 /** @param {string[]} args @param {string} [cwd] */
@@ -217,7 +236,7 @@ function firstRun(clone, tool) {
 /** @param {NotReady | null} notReady */
 function notReadyReport(notReady) {
   if (notReady === null) return null;
-  const what = notReady.kind === "dependency" ? pipSpec(notReady.lacks) : notReady.kind;
+  const what = "lacks" in notReady ? pipSpec(notReady.lacks) : notReady.kind;
   return `not ready: ${what} at ${notReady.path}`;
 }
 

@@ -11,7 +11,7 @@ if (refusal) {
   process.exitCode = 1;
 } else {
   const { run } = await import("./lib/install-laws.mjs");
-  const { syncTools, toolsDir } = await import("./lib/tools.mjs");
+  const { outdatedTools, syncTools, toolsDir } = await import("./lib/tools.mjs");
   const args = process.argv.slice(2);
   const remove = args.includes("--remove");
   const r = run({ remove, explore: args.includes("--explore") });
@@ -32,6 +32,11 @@ if (refusal) {
     for (const t of tools) lines.push(`tool ${t.name}: ${t.outcome} (${t.detail})`);
     lines.push(`Tools dir: ${toolsDir()}`);
     failed = tools.some((t) => t.outcome === "failed");
+  } else if (!remove) {
+    for (const t of outdatedTools())
+      lines.push(
+        `tool ${t.name}: outdated (${t.dist} ${t.found}, needs ${t.needs}); /harry:sync --tools updates it, unless its clone has local changes`,
+      );
   }
   console.log(lines.join("\n"));
   if (failed) process.exitCode = 1;

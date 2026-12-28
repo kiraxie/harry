@@ -203,13 +203,16 @@ every time:
 `/harry:sync --tools` clones them into `~/.claude/harry/tools/`, or
 `$CLAUDE_CONFIG_DIR/harry/tools/` when that is set, at the commits harry pins; a release
 moves the pins. They are optional: without them, everything else works and the metrics
-output says each tool is not installed.
+output says a tool it would have run is not installed. A tool whose pinned parser has moved reads as
+outdated until you run `/harry:sync --tools` again.
 
 When installed, the executing skill runs `companion metrics` while the review reads. It scores
-the unit's changed files, writes a facts file, and the reviewer must answer every line
-in it with a finding or a reason it is not one. Nothing is a merge gate. It runs the
-project's tests for coverage and mutation testing, removes the tools' output, and fails
-loudly if a file git sees is left changed (ignored caches a test run makes, such as
+the unit's changed files with crapper and dryer, writes a facts file, and the reviewer must
+answer every line in it with a finding or a reason it is not one. Nothing is a merge gate.
+Mutator is slow, so it runs only on request, on one changed file at a time: name the file,
+or say yes when the skill suggests one because the reviewer broke that file by hand and the
+tests missed it twice. Metrics runs the project's tests for coverage, and for mutation
+testing when asked, removes the tools' output, and fails loudly if a file git sees is left changed (ignored caches a test run makes, such as
 `.pytest_cache/`, are left as they are). `/audit` uses the same tools over the
 whole tracked tree; `--run-tests` adds coverage and mutation testing there.
 

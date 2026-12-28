@@ -39,6 +39,7 @@ function toolPaths(name: ToolName): { dir: string; launcher: string; python: str
 
 /** A tool that cannot run, with the reason the facts file prints for it. */
 export interface Missing {
+  state: "missing" | "outdated";
   missing: string;
 }
 
@@ -46,19 +47,21 @@ export function isMissing(tool: Tool | Missing): tool is Missing {
   return "missing" in tool;
 }
 
-function notInstalled(notReady: NotReady, pin: PinnedTool): string {
+function notReadyText(notReady: NotReady, pin: PinnedTool): string {
   const at = displayPath(notReady.path);
   const python = displayPath(venvPython(toolClone(pin.name)));
   const installPins = `\`${python} -m pip install ${pin.requires.map(pipSpec).join(" ")}\``;
   switch (notReady.kind) {
     case "launcher":
-      return `expected at ${at}; \`/harry:sync --tools\` installs it`;
+      return `not installed (expected at ${at}; \`/harry:sync --tools\` installs it)`;
     case "python":
-      return `no venv Python at ${at}; \`/harry:sync --tools\` builds it, or run the launcher once and then ${installPins} by hand when sync leaves the clone as is`;
+      return `not installed (no venv Python at ${at}; \`/harry:sync --tools\` builds it, or run the launcher once and then ${installPins} by hand when sync leaves the clone as is)`;
     case "package":
-      return `venv at ${at} lacks the ${pin.dist} package; \`/harry:sync --tools\` rebuilds it, or remove that .venv, run the launcher once and then ${installPins} by hand when sync leaves the clone as is`;
+      return `not installed (venv at ${at} lacks the ${pin.dist} package; \`/harry:sync --tools\` rebuilds it, or remove that .venv, run the launcher once and then ${installPins} by hand when sync leaves the clone as is)`;
     case "dependency":
-      return `venv at ${at} lacks ${pipSpec(notReady.lacks)}; \`/harry:sync --tools\` installs it, or run ${installPins} by hand when sync leaves the clone as is`;
+      return `not installed (venv at ${at} lacks ${pipSpec(notReady.lacks)}; \`/harry:sync --tools\` installs it, or run ${installPins} by hand when sync leaves the clone as is)`;
+    case "outdated":
+      return `outdated (${notReady.lacks.dist} ${notReady.found} in the venv at ${at}, needs ${notReady.lacks.version}; \`/harry:sync --tools\` updates it, or run ${installPins} by hand when sync leaves the clone as is)`;
   }
 }
 
@@ -73,7 +76,8 @@ export function findTool(name: ToolName): Tool | Missing {
   const notReady = toolReadiness(dir, pin);
   if (notReady) {
     return {
-      missing: `not installed (${notInstalled(notReady, pin)})`,
+      state: notReady.kind === "outdated" ? "outdated" : "missing",
+      missing: notReadyText(notReady, pin),
     };
   }
   const head = git(dir, ["rev-parse", "HEAD"]);
