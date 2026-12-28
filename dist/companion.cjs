@@ -2943,7 +2943,7 @@ Log: ${logPath}
 }
 
 // package.json
-var package_default = { version: "0.31.0" };
+var package_default = { version: "0.32.0" };
 
 // src/lib/version.ts
 var PLUGIN_VERSION = package_default.version;

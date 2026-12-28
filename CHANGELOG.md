@@ -5,6 +5,30 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.32.0] - 2026-12-28
+
+### Changed
+
+- **Breaking: mutator runs only when you ask, on one file at a time.** It used to run in
+  every Standard and Major unit and took far longer than the few test gaps it found were
+  worth. Metrics now runs crapper and dryer. To run mutator too, name a changed file, or
+  pass `--mutate <file>` to `companion metrics`.
+- **Breaking: `--max-mutants` is gone.** A mutator run now covers every changed line of
+  its file that your tests reach. If a project rule such as `CLAUDE.local.md` still names
+  the flag, remove it, or metrics stops with an unknown-flag error. `--test-command` and
+  `--max-workers` now need `--mutate <file>`.
+- **Reviewers check your tests by breaking the code by hand.** The first reviewer breaks a
+  few high-risk changes and lists whether a test caught each one, or says why it broke
+  none. When two or more real gaps turn up in one file, harry writes the missing tests,
+  then suggests a mutator run on that file with the reason and the expected time, and
+  waits for your answer.
+
+### Fixed
+
+- **A tool with an old parser is reported as outdated, not as missing.** The message gives
+  the version found and the version needed. `/harry:sync` now lists such tools, and
+  `/harry:sync --tools` updates them.
+
 ## [0.31.0] - 2026-12-25
 
 ### Added
